@@ -1404,24 +1404,49 @@ void PlaybackPage::paint (juce::Graphics& g)
         graph::message (g, wave, e->status == ReferenceEntry::Status::Ready ? "Loading waveform..." : "Analysing...");
     }
 
-    // Mix peaks from the last playback (Sync mode)
+    // Mix peaks from the last playback (Sync mode): an envelope, the maximum over
+    // +-400 ms around each point, so drum hits read as a contour instead of spikes
     if (data.view.showMixOnWaveform && ! loopMode)
     {
-        juce::Path top, bottom;
+        juce::Path outline;
+        juce::Path area;
         bool open = false;
-        for (int px = 0; px < (int) wave.getWidth(); px += 2)
+        float lastX = 0.0f;
+        std::vector<juce::Point<float>> lower;
+        auto flush = [&]
         {
-            const double t = xToTime (wave.getX() + (float) px);
-            const float pk = data.proc.historyMix.read (TimelineHistory::slotFor (data.refToProject (t)), TimelineHistory::Peak);
-            if (std::isnan (pk)) { open = false; continue; }
+            if (! open) return;
+            for (auto it = lower.rbegin(); it != lower.rend(); ++it) area.lineTo (*it);
+            area.closeSubPath();
+            lower.clear();
+            open = false;
+        };
+        for (int px = 0; px <= (int) wave.getWidth(); px += 2)
+        {
+            const double t = data.refToProject (xToTime (wave.getX() + (float) px));
+            float pk = std::numeric_limits<float>::quiet_NaN();
+            for (int s = TimelineHistory::slotFor (t - 0.4); s <= TimelineHistory::slotFor (t + 0.4); ++s)
+            {
+                const float v = data.proc.historyMix.read (s, TimelineHistory::Peak);
+                if (! std::isnan (v)) pk = std::isnan (pk) ? v : std::max (pk, v);
+            }
+            if (std::isnan (pk)) { flush(); continue; }
             const float x = wave.getX() + (float) px;
-            const float v = juce::jmin (1.0f, pk);
-            if (! open) { top.startNewSubPath (x, mid - v * half); bottom.startNewSubPath (x, mid + v * half); open = true; }
-            else { top.lineTo (x, mid - v * half); bottom.lineTo (x, mid + v * half); }
+            const float v = juce::jmin (1.0f, pk) * half;
+            if (! open) { outline.startNewSubPath (x, mid - v); area.startNewSubPath (x, mid - v); open = true; }
+            else { outline.lineTo (x, mid - v); area.lineTo (x, mid - v); }
+            lower.push_back ({ x, mid + v });
+            lastX = x;
         }
-        g.setColour (mix.withAlpha (0.9f));
-        g.strokePath (top, juce::PathStrokeType (1.4f));
-        g.strokePath (bottom, juce::PathStrokeType (1.4f));
+        flush();
+        juce::ignoreUnused (lastX);
+        g.setColour (mix.withAlpha (0.10f));
+        g.fillPath (area);
+        g.setColour (mix.withAlpha (0.95f));
+        g.strokePath (outline, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved));
+        juce::Path mirrored (outline);
+        mirrored.applyTransform (juce::AffineTransform::verticalFlip (mid * 2.0f));
+        g.strokePath (mirrored, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved));
     }
 
     // Cues

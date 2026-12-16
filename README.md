@@ -1,10 +1,14 @@
 # L.U.P.P — Level, Unity & Precision Plugin
 
+![L.U.P.P](docs/images/hero.png)
+
 Ett referens- och A/B-plugin för mix och mastring. Lägg det sist på master-bussen, dra in referenslåtar och växla mellan din mix (A) och referensen (B) med matchad loudness. Det är en lupp för din mix.
 
 Färgerna är linsens färgfel: **cyan = A (mix)**, **magenta = B (referens)**.
 
 ## Sidor
+
+![Alla sidor](docs/images/overview.png)
 
 Analysytan har sju flikar. Bandisoleringen (dra i en frekvensgraf) fungerar på alla frekvenssidor, och A är alltid cyan och B magenta.
 
@@ -167,3 +171,7 @@ Source/
 Scripts/                REAPER-script
 Tests/                  testprogram
 ```
+
+## Bilder
+
+`docs/images` byggs med `tools/`: `synth_songs.py` syntetiserar demolåtar (trummor, bas, ackord), `LuppScreenshots` (byggs med `-DLUPP_BUILD_TESTS=ON`) spelar dem genom pluginet och renderar alla sidor i dubbel upplösning, och `compose.py` gör presentationsbilderna.

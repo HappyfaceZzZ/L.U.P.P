@@ -89,6 +89,13 @@ if(LUPP_BUILD_TESTS)
     target_compile_features(RobustnessTest PRIVATE cxx_std_20)
     target_link_libraries(RobustnessTest PRIVATE LUPP)
 
+    # Renders every page for docs/promo images
+    add_executable(LuppScreenshots Tests/ScreenshotTool.cpp)
+    target_include_directories(LuppScreenshots PRIVATE Source $<TARGET_PROPERTY:LUPP,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(LuppScreenshots PRIVATE $<TARGET_PROPERTY:LUPP,COMPILE_DEFINITIONS>)
+    target_compile_features(LuppScreenshots PRIVATE cxx_std_20)
+    target_link_libraries(LuppScreenshots PRIVATE LUPP)
+
     # Loads the built VST3 like a DAW and validates it (pluginval-style checks)
     juce_add_console_app(LuppHostTest PRODUCT_NAME "LuppHostTest")
     target_sources(LuppHostTest PRIVATE Tests/HostTest.cpp)
