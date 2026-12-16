@@ -118,7 +118,7 @@ namespace
 
 const char* PageTabs::name (int page)
 {
-    static const char* names[] = { "Playback", "Spectrum", "Correlation", "Stereo Image", "Dynamics", "Loudness" };
+    static const char* names[] = { "Compare", "Playback", "Spectrum", "Correlation", "Stereo Image", "Dynamics", "Loudness" };
     return names[juce::jlimit (0, (int) ViewSettings::kNumPages - 1, page)];
 }
 
@@ -134,6 +134,16 @@ void PageTabs::drawIcon (juce::Graphics& g, int page, juce::Rectangle<float> r, 
     const float cx = r.getCentreX(), cy = r.getCentreY(), w = r.getWidth(), h = r.getHeight();
     switch (page)
     {
+        case ViewSettings::Compare:
+            for (int i = 0; i < 5; ++i)
+            {
+                const float v = std::sin ((float) i * 1.7f + 0.4f);
+                const float x = r.getX() + w * ((float) i + 0.5f) / 5.0f;
+                g.fillRoundedRectangle (x - 2.0f, juce::jmin (cy, cy - v * h * 0.45f), 4.0f, juce::jmax (1.5f, std::abs (v) * h * 0.45f), 1.0f);
+            }
+            g.setColour (c.withAlpha (0.5f));
+            g.drawLine (r.getX(), cy, r.getRight(), cy, 1.0f);
+            break;
         case ViewSettings::Playback:
             for (int i = 0; i < 9; ++i)
             {
@@ -762,6 +772,230 @@ void DynamicsPage::paint (juce::Graphics& g)
         { "PLR", fmt (plrA, 1, " dB"), fmt (plrB, 1, " dB") },
         { "Loudness range", fmt (data.proc.meterMix.loudnessRange(), 1, " LU"), fmt (activeEntry ? activeEntry->loudnessRange : nan, 1, " LU") },
     });
+}
+
+// ===========================================================================
+// Compare
+// ===========================================================================
+
+ComparePage::ComparePage (ViewData& d) : Page (d)
+{
+    for (auto* b : { &refButton, &corridorButton })
+    {
+        styleToggle (*b);
+        addAndMakeVisible (b);
+    }
+    refButton.setTooltip ("Compare your mix with the selected reference");
+    corridorButton.setTooltip ("Compare your mix with the average of all references marked C");
+    refButton.onClick = [this] { data.view.compareCorridor = false; data.saveView(); update(); };
+    corridorButton.onClick = [this] { data.view.compareCorridor = true; data.saveView(); update(); };
+}
+
+void ComparePage::resized()
+{
+    auto r = getLocalBounds().reduced (12, 10);
+    auto bar = r.removeFromTop (28);
+    refButton.setBounds (bar.removeFromLeft (84)); bar.removeFromLeft (4);
+    corridorButton.setBounds (bar.removeFromLeft (80));
+    r.removeFromTop (10);
+    auto area = r.toFloat();
+    bottom = area.removeFromBottom (juce::jmax (120.0f, area.getHeight() * 0.34f));
+    area.removeFromBottom (10.0f);
+    grid = area;
+}
+
+void ComparePage::update()
+{
+    refButton.setToggleState (! data.view.compareCorridor, juce::dontSendNotification);
+    corridorButton.setToggleState (data.view.compareCorridor, juce::dontSendNotification);
+
+    result = {};
+    suggestions.clear();
+    message.clear();
+    auto norm = [] (float lufs) { return (! std::isnan (lufs) && lufs > -70.0f) ? -14.0f - lufs : 0.0f; };
+
+    if (! data.snap.hasAverageA)
+    {
+        message = "Play your mix for a while (the whole song is best), then L.U.P.P compares it band by band.";
+    }
+    else if (data.view.compareCorridor)
+    {
+        std::vector<std::pair<const Profile*, float>> members;
+        for (auto& e : data.entries)
+            if (e.inCorridor && e.hasSpectrum())
+                members.push_back ({ e.profile.get(), norm (e.integratedLufs) });
+        if (members.empty())
+            message = "Mark references with C in the list to build a corridor.";
+        else
+        {
+            const auto target = averageProfiles (members);
+            result = compareProfiles (data.snap.averageA, norm (data.mixLufs), target, 0.0f);
+            targetName = "corridor of " + juce::String ((int) members.size()) + " reference" + (members.size() > 1 ? "s" : "");
+        }
+    }
+    else if (data.active == nullptr || ! data.active->hasSpectrum())
+    {
+        message = data.active == nullptr ? "Add a reference track to compare with." : "Analysing the reference...";
+    }
+    else
+    {
+        result = compareProfiles (data.snap.averageA, norm (data.mixLufs), *data.active->profile, norm (data.active->integratedLufs));
+        targetName = data.active->name;
+    }
+    suggestions = makeSuggestions (result);
+    repaint();
+}
+
+void ComparePage::paint (juce::Graphics& g)
+{
+    graph::background (g, grid);
+    graph::background (g, bottom);
+    if (! result.valid)
+    {
+        graph::message (g, grid, message);
+        return;
+    }
+
+    // --- Grid: one column per band, rows for tone, width, dynamics and phase ---
+    auto a = grid.reduced (12.0f, 10.0f);
+    auto header = a.removeFromTop (44.0f);
+    const float labelW = 92.0f;
+    header.removeFromLeft (labelW);
+    const float colW = header.getWidth() / (float) kNumCompareBands;
+
+    auto severityColour = [] (float amount, float ok, float bigger)
+    {
+        return amount < ok ? good : amount < bigger ? warn : bad;
+    };
+
+    for (int b = 0; b < kNumCompareBands; ++b)
+    {
+        auto col = header.withX (header.getX() + colW * (float) b).withWidth (colW);
+        g.setFont (font (12.5f, true));
+        g.setColour (text);
+        g.drawText (kCompareBands[b].name, col.removeFromTop (20.0f), juce::Justification::centred);
+        g.setFont (font (10.5f));
+        g.setColour (textFaint.brighter (0.3f));
+        auto compact = [] (float hz) { return hz >= 1000.0f ? juce::String (hz / 1000.0f, hz < 10000.0f && std::fmod (hz, 1000.0f) > 1.0f ? 1 : 0) + "k" : juce::String ((int) hz); };
+        g.drawText (compact (kCompareBands[b].lo) + "-" + compact (kCompareBands[b].hi) + " Hz", col, juce::Justification::centredTop);
+    }
+
+    struct Row { const char* name; const char* hint; float range; };
+    const Row rows[] = { { "TONE", "dB your mix needs", 6.0f }, { "WIDTH", "width your mix needs", 0.3f }, { "DYNAMICS", "your mix vs ref", 4.0f } };
+    const float rowH = (a.getHeight() - 34.0f) / 3.0f;
+
+    for (int row = 0; row < 3; ++row)
+    {
+        auto r = a.removeFromTop (rowH);
+        g.setColour (outline.withAlpha (0.5f));
+        g.drawHorizontalLine ((int) r.getY(), r.getX(), r.getRight());
+        auto label = r.removeFromLeft (labelW);
+        g.setFont (font (11.5f, true));
+        g.setColour (textDim);
+        g.drawText (rows[row].name, label.withTrimmedBottom (label.getHeight() * 0.5f), juce::Justification::bottomLeft);
+        g.setFont (font (10.0f));
+        g.setColour (textFaint.brighter (0.3f));
+        g.drawText (rows[row].hint, label.withTrimmedTop (label.getHeight() * 0.5f), juce::Justification::topLeft);
+
+        for (int b = 0; b < kNumCompareBands; ++b)
+        {
+            const auto& br = result.bands[(size_t) b];
+            auto cell = r.withX (r.getX() + colW * (float) b).withWidth (colW).reduced (colW * 0.28f, 8.0f);
+            float v = 0.0f, amount = 0.0f;
+            juce::String txt;
+            juce::Colour c;
+            if (row == 0) { v = br.toneDb; amount = std::abs (v); c = severityColour (amount, 1.0f, 3.0f); txt = (v > 0 ? "+" : "") + juce::String (v, 1); }
+            if (row == 1) { v = br.widthDiff; amount = std::abs (v); c = severityColour (amount, 0.08f, 0.2f); txt = (v > 0 ? "+" : "") + juce::String (juce::roundToInt (v * 100.0f)) + "%"; }
+            if (row == 2)
+            {
+                if (! br.hasDynamics) { g.setFont (font (11.0f)); g.setColour (textFaint); g.drawText ("--", cell, juce::Justification::centred); continue; }
+                v = br.dynamicsDb; amount = std::abs (v); c = severityColour (amount, 1.0f, 2.5f);
+                txt = v > 0.5f ? "tighter" : v < -0.5f ? "looser" : "same";
+            }
+
+            // centre line + bar (tone: up = add; width: up = mix wider; dynamics: up = mix more compressed)
+            const float mid = cell.getCentreY();
+            g.setColour (juce::Colours::white.withAlpha (0.12f));
+            g.drawHorizontalLine ((int) mid, cell.getX() - colW * 0.2f, cell.getRight() + colW * 0.2f);
+            const float h = juce::jlimit (-1.0f, 1.0f, v / rows[row].range) * (cell.getHeight() * 0.5f - 8.0f);
+            auto bar = juce::Rectangle<float>::leftTopRightBottom (cell.getX(), juce::jmin (mid, mid - h), cell.getRight(), juce::jmax (mid, mid - h));
+            g.setColour (c.withAlpha (0.85f));
+            g.fillRoundedRectangle (bar.withHeight (juce::jmax (2.0f, bar.getHeight())), 3.0f);
+            g.setFont (mono (12.0f, true));
+            g.setColour (text);
+            const auto textArea = h >= 0 ? juce::Rectangle<float> (cell.getX() - 20.0f, mid - h - 18.0f, cell.getWidth() + 40.0f, 16.0f)
+                                         : juce::Rectangle<float> (cell.getX() - 20.0f, mid - h + 2.0f, cell.getWidth() + 40.0f, 16.0f);
+            g.drawText (txt, textArea, juce::Justification::centred);
+        }
+    }
+
+    // Phase row
+    {
+        auto r = a;
+        g.setColour (outline.withAlpha (0.5f));
+        g.drawHorizontalLine ((int) r.getY(), r.getX(), r.getRight());
+        auto label = r.removeFromLeft (labelW);
+        g.setFont (font (11.5f, true));
+        g.setColour (textDim);
+        g.drawText ("PHASE", label, juce::Justification::centredLeft);
+        for (int b = 0; b < kNumCompareBands; ++b)
+        {
+            const float corr = result.bands[(size_t) b].mixCorrelation;
+            auto cell = r.withX (r.getX() + colW * (float) b).withWidth (colW);
+            const auto c = corr < 0.0f ? bad : corr < 0.3f ? warn : good;
+            g.setColour (c);
+            g.fillEllipse (cell.withSizeKeepingCentre (8.0f, 8.0f).translated (-22.0f, 0.0f));
+            g.setFont (mono (11.5f, true));
+            g.setColour (textDim);
+            g.drawText (juce::String (corr, 2), cell.translated (8.0f, 0.0f), juce::Justification::centred);
+        }
+    }
+
+    // --- Bottom: score + suggestions ---
+    auto bt = bottom.reduced (14.0f, 10.0f);
+    auto scoreArea = bt.removeFromLeft (170.0f);
+    {
+        const float sc = result.score;
+        auto circle = scoreArea.withSizeKeepingCentre (juce::jmin (110.0f, scoreArea.getHeight() - 10.0f), juce::jmin (110.0f, scoreArea.getHeight() - 10.0f));
+        g.setColour (panelHi);
+        g.drawEllipse (circle.reduced (4.0f), 8.0f);
+        juce::Path arc;
+        arc.addCentredArc (circle.getCentreX(), circle.getCentreY(), circle.getWidth() * 0.5f - 4.0f, circle.getHeight() * 0.5f - 4.0f,
+                           0.0f, 0.0f, juce::MathConstants<float>::twoPi * sc / 100.0f, true);
+        g.setGradientFill (juce::ColourGradient (mix, circle.getX(), circle.getY(), ref, circle.getRight(), circle.getBottom(), false));
+        g.strokePath (arc, juce::PathStrokeType (8.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setFont (mono (30.0f, true));
+        g.setColour (text);
+        g.drawText (juce::String (juce::roundToInt (sc)), circle.translated (0.0f, -6.0f), juce::Justification::centred);
+        g.setFont (font (10.5f, true));
+        g.setColour (textDim);
+        g.drawText ("MATCH", circle.translated (0.0f, 20.0f), juce::Justification::centred);
+    }
+    bt.removeFromLeft (16.0f);
+    bt.removeFromBottom (16.0f);   // footnote
+    g.setFont (font (11.5f, true));
+    g.setColour (textDim);
+    g.drawText ("TO GET CLOSER TO " + targetName.toUpperCase(), bt.removeFromTop (20.0f), juce::Justification::centredLeft, true);
+    if (suggestions.empty())
+    {
+        g.setFont (font (13.0f));
+        g.setColour (good);
+        g.drawText ("Your mix is close to the target in every band.", bt.removeFromTop (24.0f), juce::Justification::centredLeft);
+    }
+    const float lineH = juce::jmin (20.0f, bt.getHeight() / (float) juce::jmax<size_t> (1, suggestions.size()));
+    for (auto& sug : suggestions)
+    {
+        auto line = bt.removeFromTop (lineH);
+        g.setColour (sug.severity > 4.0f ? bad : sug.severity > 2.0f ? warn : textDim);
+        g.fillEllipse (line.getX(), line.getCentreY() - 3.0f, 6.0f, 6.0f);
+        g.setFont (font (12.5f));
+        g.setColour (text);
+        g.drawText (juce::String (sug.text), line.withTrimmedLeft (14.0f), juce::Justification::centredLeft, true);
+    }
+    g.setFont (font (10.5f));
+    g.setColour (textFaint.brighter (0.3f));
+    g.drawText ("Level matched by integrated loudness. Uses the long-term average of your mix since the last reset.",
+                bottom.reduced (14.0f, 6.0f).removeFromBottom (14.0f).withTrimmedLeft (186.0f), juce::Justification::centredLeft, true);
 }
 
 // ===========================================================================

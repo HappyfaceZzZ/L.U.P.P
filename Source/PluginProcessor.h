@@ -81,6 +81,7 @@ public:
     std::atomic<float> psrMix { std::numeric_limits<float>::quiet_NaN() }, psrRef { std::numeric_limits<float>::quiet_NaN() };
     std::atomic<float> truePeakMixDb { -100.0f }, truePeakRefDb { -100.0f };
     std::atomic<bool> loopActive { false };
+    std::atomic<bool> blindSwap { false };   // blind test: the A/B switch is secretly reversed
     void toggleAB();
     void setParam (const char* id, float plainValue);   // message thread helper with host notification
 

@@ -45,7 +45,8 @@ target_sources(LUPP PRIVATE
     Source/ui/AnalyserPanel.cpp
     Source/ui/ViewData.cpp
     Source/ui/BandController.cpp
-    Source/ui/Pages.cpp)
+    Source/ui/Pages.cpp
+    Source/ui/Overlays.cpp)
 
 target_include_directories(LUPP PRIVATE Source)
 

@@ -278,7 +278,7 @@ void LuppProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
     refGainSmooth.setTargetValue (juce::Decibels::decibelsToGain (refDb));
 
     // --- A/B crossfade ----------------------------------------------------------
-    abSmooth.setTargetValue (abParam->load() > 0.5f ? 1.0f : 0.0f);
+    abSmooth.setTargetValue (((abParam->load() > 0.5f) != blindSwap.load()) ? 1.0f : 0.0f);
 
     auto* outL = buffer.getWritePointer (0);
     auto* outR = buffer.getWritePointer (1);

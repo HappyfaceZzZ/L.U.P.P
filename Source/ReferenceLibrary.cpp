@@ -68,6 +68,34 @@ namespace
 // ReferenceEntry state
 // ---------------------------------------------------------------------------
 
+juce::String profileToString (const Profile& profile)
+{
+    std::vector<float> all;
+    all.reserve ((size_t) (Profile::kNumGrids * kSpectrumGridSize + 4));
+    for (int g = 0; g < Profile::kNumGrids; ++g)
+        all.insert (all.end(), profile.grid (g).begin(), profile.grid (g).end());
+    all.push_back (profile.corrTotal);
+    all.push_back (profile.panTotal);
+    all.push_back (profile.widthTotal);
+    all.push_back (profile.monoLossDb);
+    return floatsToBase64 (all.data(), all.size());
+}
+
+std::shared_ptr<Profile> profileFromString (const juce::String& text, bool hasDynamics)
+{
+    juce::MemoryBlock mb;
+    const size_t expected = sizeof (float) * (size_t) (Profile::kNumGrids * kSpectrumGridSize + 4);
+    if (! mb.fromBase64Encoding (text) || mb.getSize() != expected)
+        return nullptr;
+    auto p = std::make_shared<Profile>();
+    const auto* f = static_cast<const float*> (mb.getData());
+    for (int g = 0; g < Profile::kNumGrids; ++g, f += kSpectrumGridSize)
+        std::copy (f, f + kSpectrumGridSize, p->grid (g).begin());
+    p->corrTotal = f[0]; p->panTotal = f[1]; p->widthTotal = f[2]; p->monoLossDb = f[3];
+    p->hasDynamics = hasDynamics;
+    return p;
+}
+
 juce::ValueTree ReferenceEntry::toValueTree() const
 {
     juce::ValueTree t ("Reference");
@@ -88,15 +116,7 @@ juce::ValueTree ReferenceEntry::toValueTree() const
 
     if (profile != nullptr)
     {
-        std::vector<float> all;
-        all.reserve ((size_t) (Profile::kNumGrids * kSpectrumGridSize + 4));
-        for (int g = 0; g < Profile::kNumGrids; ++g)
-            all.insert (all.end(), profile->grid (g).begin(), profile->grid (g).end());
-        all.push_back (profile->corrTotal);
-        all.push_back (profile->panTotal);
-        all.push_back (profile->widthTotal);
-        all.push_back (profile->monoLossDb);
-        t.setProperty ("profile", floatsToBase64 (all.data(), all.size()), nullptr);
+        t.setProperty ("profile", profileToString (*profile), nullptr);
         t.setProperty ("profileHasDyn", profile->hasDynamics, nullptr);
     }
     if (shortTermHistory != nullptr) t.setProperty ("historyS", historyToBase64 (*shortTermHistory), nullptr);
@@ -123,18 +143,7 @@ ReferenceEntry ReferenceEntry::fromValueTree (const juce::ValueTree& t)
     for (int i = 0; i < kNumCues; ++i)
         e.cues[(size_t) i] = t.getProperty ("cue" + juce::String (i), -1.0);
 
-    juce::MemoryBlock mb;
-    const size_t expected = sizeof (float) * (size_t) (Profile::kNumGrids * kSpectrumGridSize + 4);
-    if (mb.fromBase64Encoding (t.getProperty ("profile").toString()) && mb.getSize() == expected)
-    {
-        auto p = std::make_shared<Profile>();
-        const auto* f = static_cast<const float*> (mb.getData());
-        for (int g = 0; g < Profile::kNumGrids; ++g, f += kSpectrumGridSize)
-            std::copy (f, f + kSpectrumGridSize, p->grid (g).begin());
-        p->corrTotal = f[0]; p->panTotal = f[1]; p->widthTotal = f[2]; p->monoLossDb = f[3];
-        p->hasDynamics = t.getProperty ("profileHasDyn", false);
-        e.profile = p;
-    }
+    e.profile = profileFromString (t.getProperty ("profile").toString(), t.getProperty ("profileHasDyn", false));
     e.shortTermHistory = historyFromBase64 (t.getProperty ("historyS").toString());
     e.psrHistory = historyFromBase64 (t.getProperty ("historyPsr").toString());
     return e;
@@ -489,6 +498,36 @@ void ReferenceLibrary::setLoop (int id, double startSeconds, double endSeconds)
             }
         updateDerived();
     }
+    sendChangeMessage();
+}
+
+void ReferenceLibrary::relink (int id, const juce::File& newFile)
+{
+    if (! newFile.existsAsFile())
+        return;
+    bool wasActive = false;
+    {
+        const juce::ScopedLock sl (entriesLock);
+        for (auto& e : entries)
+            if (e.id == id)
+            {
+                e.file = newFile;
+                e.name = newFile.getFileNameWithoutExtension();
+                e.status = ReferenceEntry::Status::Pending;
+                e.error.clear();
+                e.fileModTime = newFile.getLastModificationTime().toMilliseconds();
+                e.profile = nullptr;
+                e.shortTermHistory = nullptr;
+                e.psrHistory = nullptr;
+                e.overview = nullptr;
+                e.integratedLufs = std::numeric_limits<float>::quiet_NaN();
+                wasActive = e.id == activeId.load();
+            }
+        updateDerived();
+    }
+    if (wasActive)
+        reloadRequested.store (true);
+    notify();
     sendChangeMessage();
 }
 

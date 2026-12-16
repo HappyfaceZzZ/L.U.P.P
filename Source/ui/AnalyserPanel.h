@@ -51,6 +51,8 @@ private:
     juce::TextButton overlayButton { "Overlay" }, splitButton { "Split" };
     juce::TextButton averageButton { "Average" }, liveButton { "Live" };
     juce::TextButton corridorButton { "Corridor" }, levelButton { "Level match" };
+    juce::TextButton snapshotButton { "Snapshot" }, clearSnapshotsButton { "Clear" };
+    std::vector<std::pair<Grid, juce::String>> snapshotCurves;
     juce::ComboBox tiltBox, smoothBox, speedBox;
 
     std::optional<Curve> mixCurve;

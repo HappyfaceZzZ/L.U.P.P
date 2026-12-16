@@ -6,6 +6,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "ui/ViewData.h"
+#include "ui/Overlays.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <cstdio>
 
@@ -261,6 +262,7 @@ int main (int argc, char** argv)
     if (argc > 1)
     {
         auto p3 = std::make_unique<LuppProcessor>();
+        p3->params.state.setProperty ("seenHelp", true, nullptr);   // no first-run guide in the screenshots
         FakePlayHead ph3;
         p3->setPlayHead (&ph3);
         p3->setRateAndBufferSizeDetails (48000.0, 512);
@@ -336,6 +338,29 @@ int main (int argc, char** argv)
         shoot (base + "_dynamics.png", false, false, ViewSettings::Dynamics);
         setParam (*p3, ParamIDs::stream, 1.0f);
         shoot (base + "_loudness.png", false, false, ViewSettings::Loudness);
+        setParam (*p3, ParamIDs::stream, 0.0f);
+        shoot (base + "_compare.png", false, false, ViewSettings::Compare);
+        {
+            std::unique_ptr<juce::AudioProcessorEditor> editor (p3->createEditor());
+            editor->keyPressed (juce::KeyPress ('h', juce::ModifierKeys(), 'h'));
+            auto img = editor->createComponentSnapshot (editor->getLocalBounds(), true, 1.0f);
+            const juce::File out { base + "_help.png" };
+            out.deleteFile();
+            juce::PNGImageFormat png;
+            if (auto os = out.createOutputStream()) png.writeImageToStream (img, *os);
+        }
+        {
+            BlindTestPanel blind (*p3);
+            blind.setSize (860, 640);
+            blind.start();
+            blind.choose (true);
+            auto img = blind.createComponentSnapshot (blind.getLocalBounds(), true, 1.0f);
+            const juce::File out { base + "_blind.png" };
+            out.deleteFile();
+            juce::PNGImageFormat png;
+            if (auto os = out.createOutputStream()) png.writeImageToStream (img, *os);
+            blind.stop();
+        }
         p3.reset();
     }
 

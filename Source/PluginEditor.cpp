@@ -48,8 +48,17 @@ void ABSwitch::paint (juce::Graphics& g)
         g.drawText (word, textArea, juce::Justification::centredLeft);
     };
 
-    drawHalf (left, ! b, mix, "A", "MIX", true);
-    drawHalf (right, b, ref, "B", "REFERENCE", false);
+    if (blind)
+    {
+        const juce::Colour neutral (0xffaab4c0);
+        drawHalf (left, ! b, neutral, "X", "BLIND", true);
+        drawHalf (right, b, neutral, "Y", "BLIND", false);
+    }
+    else
+    {
+        drawHalf (left, ! b, mix, "A", "MIX", true);
+        drawHalf (right, b, ref, "B", "REFERENCE", false);
+    }
 
     g.setColour (outline);
     g.drawRoundedRectangle (r, radius, 1.0f);
@@ -156,14 +165,14 @@ void MeterPanel::paint (juce::Graphics& g)
 
     // Bottom: stats in one row
     const float integrated = meter.integrated();
-    const float peak = meter.samplePeakDb();
+    const float peak = truePeakDb;
     const juce::String values[] = {
         juce::String (meter.loudnessRange(), 1) + " LU",
-        peak > -99.0f ? juce::String (peak, 1) + " dBFS" : juce::String ("--"),
+        peak > -99.0f ? juce::String (peak, 1) + " dBTP" : juce::String ("--"),
         (peak > -99.0f && integrated > -69.9f) ? juce::String (peak - integrated, 1) + " dB" : juce::String ("--"),
         formatLufs (meter.maxShortTermValue())
     };
-    const char* labels[] = { "LRA", "PEAK", "PLR", "MAX S" };
+    const char* labels[] = { "LRA", "TRUE PEAK", "PLR", "MAX S" };
     const float cellW = stats.getWidth() / 4.0f;
     for (int i = 0; i < 4; ++i)
     {
@@ -172,7 +181,7 @@ void MeterPanel::paint (juce::Graphics& g)
         g.setColour (textDim);
         g.drawText (labels[i], cell.removeFromTop (14.0f), juce::Justification::centredLeft);
         g.setFont (mono (13.0f, true));
-        g.setColour (text);
+        g.setColour (i == 1 && peak > -1.0f ? (peak > 0.0f ? bad : warn) : text);
         g.drawText (values[i], cell, juce::Justification::centredLeft);
     }
 }
@@ -361,6 +370,24 @@ void ReferenceList::mouseDown (const juce::MouseEvent& e)
     if (row < 0) return;
 
     const int id = entries[(size_t) row].id;
+    if (e.mods.isPopupMenu())
+    {
+        const auto entry = entries[(size_t) row];
+        juce::PopupMenu m;
+        m.addItem ("Select", entry.id != activeId, false, [this, id] { library.setActive (id); });
+        m.addItem ("Show as curve", entry.id != activeId, entry.visible || entry.id == activeId, [this, id, entry] { library.setVisible (id, ! entry.visible); });
+        m.addItem ("Include in corridor", true, entry.inCorridor, [this, id, entry] { library.setInCorridor (id, ! entry.inCorridor); });
+        m.addSeparator();
+        m.addItem ("Move up", row > 0, false, [this, id, row] { library.moveEntry (id, row - 1); });
+        m.addItem ("Move down", row < (int) entries.size() - 1, false, [this, id, row] { library.moveEntry (id, row + 1); });
+        m.addSeparator();
+        m.addItem (entry.status == ReferenceEntry::Status::Error ? "Find the file..." : "Relink to another file...", [this, id] { if (onRelink) onRelink (id); });
+        m.addItem ("Show in folder", entry.file.existsAsFile(), false, [entry] { entry.file.revealToUser(); });
+        m.addSeparator();
+        m.addItem ("Remove", [this, id] { library.removeEntry (id); });
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
+        return;
+    }
     if (removeBounds (row).contains (e.getPosition()))
     {
         library.removeEntry (id);
@@ -408,6 +435,7 @@ LuppEditor::LuppEditor (LuppProcessor& p)
       refList (p.library),
       viewData (p),
       tabs (viewData),
+      comparePage (viewData),
       spectrumPage (viewData),
       playbackPage (viewData),
       correlationPage (viewData),
@@ -494,18 +522,54 @@ LuppEditor::LuppEditor (LuppProcessor& p)
     addButton.onClick = [this] { openFileChooser(); };
     addAndMakeVisible (addButton);
 
-    resetButton.setTooltip ("Restart integrated loudness, LRA and max values for both sides");
+    resetButton.setTooltip ("Restart integrated loudness, LRA, true peak and the mix average for both sides (or double-click a meter)");
     resetButton.onClick = [this] { proc.resetMeters(); };
     addAndMakeVisible (resetButton);
+    mixPanel.onDoubleClick = [this] { proc.resetMeters(); };
+    refPanel.onDoubleClick = [this] { proc.resetMeters(); };
+
+    blindButton.setTooltip ("Blind test: X and Y are your mix and the reference in random order");
+    blindButton.onClick = [this]
+    {
+        if (blindPanel.isRunning()) blindPanel.stop();
+        else if (! blindPanel.start()) flash ("The blind test needs a loaded reference");
+        abSwitch.setBlind (blindPanel.isRunning());
+    };
+    blindPanel.onFinished = [this] { abSwitch.setBlind (false); };
+    addAndMakeVisible (blindButton);
+    addChildComponent (blindPanel);
+
+    helpButton.setTooltip ("Quick guide: shortcuts and mouse gestures (H)");
+    helpButton.onClick = [this] { helpOverlay.setVisible (true); helpOverlay.toFront (false); };
+    addAndMakeVisible (helpButton);
+    addChildComponent (helpOverlay);
+
+    saveImageButton.setTooltip ("Save a picture of the plugin window (PNG)");
+    saveImageButton.onClick = [this] { saveImage(); };
+    addAndMakeVisible (saveImageButton);
+
+    refList.onRelink = [this] (int id) { relinkReference (id); };
 
     proc.library.addChangeListener (this);
     refList.refresh();
     updateTrackInfo();
 
+    // reopen at the size it had last time (read it before the size limits trigger a resize)
+    const int savedW = juce::jlimit (1000, 2560, (int) proc.params.state.getProperty ("editorW", 1280));
+    const int savedH = juce::jlimit (760, 1600, (int) proc.params.state.getProperty ("editorH", 900));
     setWantsKeyboardFocus (true);
     setResizable (true, true);
     setResizeLimits (1000, 760, 2560, 1600);
-    setSize (1280, 900);
+    setSize (savedW, savedH);
+    sizeRestored = true;
+
+    // The very first time L.U.P.P opens, show the quick guide
+    if (! (bool) proc.params.state.getProperty ("seenHelp", false))
+    {
+        proc.params.state.setProperty ("seenHelp", true, nullptr);
+        helpOverlay.setVisible (true);
+        helpOverlay.toFront (false);
+    }
 
     timerCallback();   // correct state on the very first frame
     startTimerHz (30);
@@ -546,7 +610,7 @@ void LuppEditor::paint (juce::Graphics& g)
     g.drawHorizontalLine (statusBar.getY(), 0.0f, (float) getWidth());
     g.setFont (font (12.5f));
     g.setColour (proc.hostPlaying.load() ? text : textDim);
-    g.drawText (statusText, statusBar.reduced (20, 0).withTrimmedRight (140), juce::Justification::centredLeft, true);
+    g.drawText (statusText, statusBar.reduced (20, 0).withTrimmedRight (250), juce::Justification::centredLeft, true);
 }
 
 void LuppEditor::resized()
@@ -567,6 +631,11 @@ void LuppEditor::resized()
         right.removeFromRight (8);
         matchLabel.setBounds (right.removeFromRight (60));
 
+        helpButton.setBounds (bar.removeFromRight (30));
+        bar.removeFromRight (6);
+        blindButton.setBounds (bar.removeFromRight (86));
+        bar.removeFromRight (10);
+
         const int bw = 58;
         auto monitorArea = bar.withSizeKeepingCentre (bw * monitorButtons.size() + 4 * (monitorButtons.size() - 1), bar.getHeight());
         for (auto* b : monitorButtons)
@@ -576,7 +645,18 @@ void LuppEditor::resized()
         }
     }
 
-    resetButton.setBounds (statusBar.reduced (16, 6).removeFromRight (120));
+    {
+        auto sb = statusBar.reduced (16, 6);
+        resetButton.setBounds (sb.removeFromRight (120));
+        sb.removeFromRight (8);
+        saveImageButton.setBounds (sb.removeFromRight (100));
+    }
+    if (sizeRestored)
+    {
+        proc.params.state.setProperty ("editorW", getWidth(), nullptr);
+        proc.params.state.setProperty ("editorH", getHeight(), nullptr);
+    }
+    helpOverlay.setBounds (getLocalBounds());
 
     auto body = r.reduced (16);
 
@@ -607,6 +687,7 @@ void LuppEditor::resized()
     for (int i = 0; i < ViewSettings::kNumPages; ++i)
         pageFor (i)->setBounds (body);
 
+    blindPanel.setBounds (tabs.getBounds().getUnion (meters));
     const int half = (meters.getWidth() - 12) / 2;
     mixPanel.setBounds (meters.removeFromLeft (half));
     meters.removeFromLeft (12);
@@ -617,6 +698,7 @@ juce::Component* LuppEditor::pageFor (int index)
 {
     switch (index)
     {
+        case ViewSettings::Compare:     return &comparePage;
         case ViewSettings::Playback:    return &playbackPage;
         case ViewSettings::Correlation: return &correlationPage;
         case ViewSettings::Stereo:      return &stereoPage;
@@ -640,10 +722,41 @@ bool LuppEditor::keyPressed (const juce::KeyPress& key)
 {
     if (key == juce::KeyPress::escapeKey)
     {
-        spectrumPage.setBandOff();
+        if (helpOverlay.isVisible()) helpOverlay.setVisible (false);
+        else spectrumPage.setBandOff();
+        return true;
+    }
+    if (key == juce::KeyPress::upKey)   { cycleReference (-1); return true; }
+    if (key == juce::KeyPress::downKey) { cycleReference (1);  return true; }
+    if (key == juce::KeyPress::tabKey)
+    {
+        const int n = ViewSettings::kNumPages;
+        const int next = (viewData.view.page + (key.getModifiers().isShiftDown() ? n - 1 : 1)) % n;
+        viewData.view.page = next;
+        viewData.saveView();
+        showPage (next);
         return true;
     }
     const auto c = juce::CharacterFunctions::toLowerCase (key.getTextCharacter());
+    auto toggleMonitor = [this] (MonitorMode m)
+    {
+        const int current = (int) proc.params.getRawParameterValue (ParamIDs::monitor)->load();
+        proc.setParam (ParamIDs::monitor, current == (int) m ? 0.0f : (float) m);
+    };
+    if (c == 'm') { toggleMonitor (MonitorMode::Mono); return true; }
+    if (c == 's') { toggleMonitor (MonitorMode::Sides); return true; }
+    if (c == 'l')
+    {
+        const bool loop = (int) proc.params.getRawParameterValue (ParamIDs::refMode)->load() == 1;
+        proc.setParam (ParamIDs::refMode, loop ? 0.0f : 1.0f);
+        return true;
+    }
+    if (c == 'h' || c == '?')
+    {
+        helpOverlay.setVisible (! helpOverlay.isVisible());
+        helpOverlay.toFront (false);
+        return true;
+    }
     if (c == 'b')
     {
         proc.toggleAB();
@@ -678,9 +791,61 @@ void LuppEditor::filesDropped (const juce::StringArray& files, int, int)
     proc.library.addFiles (audioFiles);
 }
 
+void LuppEditor::flash (const juce::String& message)
+{
+    flashMessage = message;
+    flashUntil = juce::Time::getMillisecondCounter() + 4000;
+}
+
+void LuppEditor::cycleReference (int delta)
+{
+    const auto entries = proc.library.getEntries();
+    if (entries.empty()) return;
+    int index = 0;
+    for (size_t i = 0; i < entries.size(); ++i)
+        if (entries[i].id == proc.library.getActiveId()) index = (int) i;
+    index = (index + delta + (int) entries.size()) % (int) entries.size();
+    proc.library.setActive (entries[(size_t) index].id);
+}
+
+void LuppEditor::relinkReference (int id)
+{
+    chooser = std::make_unique<juce::FileChooser> ("Find the reference file", juce::File (proc.params.state.getProperty ("lastFolder").toString()),
+                                                   proc.getFileWildcard());
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [this, id] (const juce::FileChooser& fc)
+                          {
+                              if (fc.getResult().existsAsFile())
+                              {
+                                  proc.params.state.setProperty ("lastFolder", fc.getResult().getParentDirectory().getFullPathName(), nullptr);
+                                  proc.library.relink (id, fc.getResult());
+                              }
+                          });
+}
+
+void LuppEditor::saveImage()
+{
+    auto image = createComponentSnapshot (getLocalBounds(), true, 1.0f);
+    const auto name = "L.U.P.P " + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H.%M.%S") + ".png";
+    chooser = std::make_unique<juce::FileChooser> ("Save image", juce::File::getSpecialLocation (juce::File::userPicturesDirectory).getChildFile (name), "*.png");
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
+                          [this, image] (const juce::FileChooser& fc)
+                          {
+                              auto f = fc.getResult();
+                              if (f == juce::File()) return;
+                              f = f.withFileExtension ("png");
+                              f.deleteFile();
+                              juce::PNGImageFormat png;
+                              if (auto os = f.createOutputStream())
+                                  if (png.writeImageToStream (image, *os))
+                                      flash ("Saved " + f.getFullPathName());
+                          });
+}
+
 void LuppEditor::openFileChooser()
 {
-    chooser = std::make_unique<juce::FileChooser> ("Add reference tracks", juce::File(), proc.getFileWildcard());
+    chooser = std::make_unique<juce::FileChooser> ("Add reference tracks", juce::File (proc.params.state.getProperty ("lastFolder").toString()),
+                                                   proc.getFileWildcard());
     chooser->launchAsync (juce::FileBrowserComponent::openMode
                               | juce::FileBrowserComponent::canSelectFiles
                               | juce::FileBrowserComponent::canSelectMultipleItems,
@@ -689,6 +854,8 @@ void LuppEditor::openFileChooser()
                               juce::StringArray paths;
                               for (auto& f : fc.getResults())
                                   paths.add (f.getFullPathName());
+                              if (! fc.getResults().isEmpty())
+                                  proc.params.state.setProperty ("lastFolder", fc.getResults()[0].getParentDirectory().getFullPathName(), nullptr);
                               proc.library.addFiles (paths);
                           });
 }
@@ -719,6 +886,10 @@ void LuppEditor::timerCallback()
     refPanel.setActive (isB);
     mixPanel.setGainDb (proc.appliedMixGainDb.load());
     refPanel.setGainDb (proc.appliedRefGainDb.load());
+    mixPanel.setTruePeak (proc.truePeakMixDb.load());
+    refPanel.setTruePeak (proc.truePeakRefDb.load());
+    blindButton.setToggleState (blindPanel.isRunning(), juce::dontSendNotification);
+    abSwitch.setBlind (blindPanel.isRunning());
 
     // Reference state + status line
     const bool playing = proc.hostPlaying.load();
@@ -750,6 +921,8 @@ void LuppEditor::timerCallback()
             statusText << "   (past the end of the reference)";
     }
     refPanel.setInactiveMessage (refMessage);
+    if (juce::Time::getMillisecondCounter() < flashUntil)
+        statusText = flashMessage;
 
     mixPanel.repaint();
     refPanel.repaint();

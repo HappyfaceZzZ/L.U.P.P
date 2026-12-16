@@ -14,9 +14,10 @@ namespace lupp
 
 struct ViewSettings
 {
-    enum Page { Playback = 0, Spectrum, Correlation, Stereo, Dynamics, Loudness, kNumPages };
+    enum Page { Compare = 0, Playback, Spectrum, Correlation, Stereo, Dynamics, Loudness, kNumPages };
 
-    int page = Spectrum;
+    int page = Compare;
+    bool compareCorridor = false;  // compare page: target is the corridor instead of the active reference
     bool split = false;        // spectrum: false = overlay
     bool live = false;         // false = long-term average
     float tilt = 4.5f;         // dB/octave around 1 kHz
@@ -36,12 +37,28 @@ struct ViewSettings
 // Colours of the reference curves: active = magenta, up to three more visible ones
 std::map<int, juce::Colour> assignCurveColours (const std::vector<ReferenceEntry>& entries, int activeId);
 
+// The mix's spectrum/stereo profile frozen at one moment, for before/after comparisons
+struct MixSnapshot
+{
+    juce::String name;
+    std::shared_ptr<const Profile> profile;
+    float lufs = std::numeric_limits<float>::quiet_NaN();
+};
+
 struct ViewData
 {
     explicit ViewData (LuppProcessor& p);
 
     void refresh();
     void saveView()  { view.save (proc.params.state); proc.analyser.setLiveResponse (view.liveSeconds()); }
+
+    // Mix snapshots (kept in the plugin state)
+    static constexpr int kMaxSnapshots = 3;
+    std::vector<MixSnapshot> snapshots;
+    bool takeSnapshot();          // false if there is nothing to capture yet
+    void clearSnapshots();
+    void loadSnapshots();
+    void saveSnapshots();
 
     LuppProcessor& proc;
     ViewSettings view;

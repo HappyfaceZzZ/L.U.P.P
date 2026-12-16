@@ -4,6 +4,9 @@
 
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "ui/Overlays.h"
+#include "ui/ViewData.h"
+#include "dsp/CompareModel.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <cstdio>
 #include <functional>
@@ -704,6 +707,154 @@ static void testHistories()
     expectTrue ("offline: waveform overview", e.overview != nullptr && e.overview->maximum.size() >= 590);
 }
 
+static void testCompareModel()
+{
+    std::printf ("\n--- compare model ---\n");
+    Profile flat;
+    for (int i = 0; i < kSpectrumGridSize; ++i)
+    {
+        flat.powerDb[(size_t) i] = -40.0f;
+        flat.width[(size_t) i] = 0.2f;
+        flat.corr[(size_t) i] = 0.9f;
+        flat.dynDb[(size_t) i] = 3.0f;
+    }
+    flat.hasDynamics = true;
+
+    auto same = compareProfiles (flat, 0.0f, flat, 0.0f);
+    expect ("identical: score", same.score, 100.0, 0.01);
+    expect ("identical: tone in mids", same.bands[3].toneDb, 0.0, 0.01);
+    expectTrue ("identical: no suggestions", makeSuggestions (same).empty());
+
+    // level offsets are compensated (loudness matched comparison)
+    auto louder = flat;
+    for (auto& v : louder.powerDb) v += 6.0f;
+    auto matched = compareProfiles (flat, 0.0f, louder, -6.0f);
+    expect ("6 dB louder target, level matched: tone", matched.bands[2].toneDb, 0.0, 0.01);
+
+    // target has +3 dB in the bass band only
+    auto target = flat;
+    for (int i = 0; i < kSpectrumGridSize; ++i)
+    {
+        const float f = SpectrumCore::gridFrequency (i);
+        if (f >= 60.0f && f < 150.0f) target.powerDb[(size_t) i] += 3.0f;
+        if (f >= 10000.0f) target.width[(size_t) i] = 0.4f;
+        if (f >= 400.0f && f < 1500.0f) target.dynDb[(size_t) i] = 5.0f;
+    }
+    auto c = compareProfiles (flat, 0.0f, target, 0.0f);
+    expect ("bass +3 dB: tone in Bass", c.bands[1].toneDb, 3.0, 0.01);
+    expect ("bass +3 dB: tone in Mids unchanged", c.bands[3].toneDb, 0.0, 0.01);
+    expect ("wider air: width diff in Air", c.bands[6].widthDiff, 0.2, 0.001);
+    expect ("more dynamic mids: dynamics diff", c.bands[3].dynamicsDb, 2.0, 0.001);
+    expectBelow ("score drops", c.score, 90.0);
+    const auto sugg = makeSuggestions (c);
+    bool hasBass = false, hasAir = false, hasMids = false;
+    for (auto& sg : sugg)
+    {
+        hasBass = hasBass || sg.text.find ("Add about 3.0 dB in the Bass") != std::string::npos;
+        hasAir = hasAir || sg.text.find ("Air is narrower") != std::string::npos;
+        hasMids = hasMids || sg.text.find ("Mids is more compressed") != std::string::npos;
+    }
+    expectTrue ("suggests adding bass", hasBass);
+    expectTrue ("suggests widening the air band", hasAir);
+    expectTrue ("says the mids are more compressed", hasMids);
+
+    auto phase = flat;
+    for (int i = 0; i < kSpectrumGridSize; ++i)
+        if (SpectrumCore::gridFrequency (i) < 60.0f) phase.corr[(size_t) i] = -0.4f;
+    auto pc = compareProfiles (phase, 0.0f, flat, 0.0f);
+    bool flagged = false;
+    for (auto& sg : makeSuggestions (pc)) flagged = flagged || sg.text.find ("Sub is out of phase") != std::string::npos;
+    expectTrue ("out-of-phase sub is flagged", flagged);
+
+    // corridor average
+    auto avg = averageProfiles ({ { &flat, 0.0f }, { &louder, -6.0f } });
+    expect ("corridor of matched copies equals the profile", avg.powerDb[100], -40.0, 0.01);
+}
+
+static void testBlindTest()
+{
+    std::printf ("\n--- blind test ---\n");
+    auto file = sineWav ("blind_ref.wav", 48000.0, 10.0, 500.0, 0.25f);
+    Rig rig (48000.0, 512);
+    rig.proc->library.addFiles ({ file.getFullPathName() });
+    waitFor ([&] { return rig.proc->library.isActiveLoaded(); });
+
+    BlindTestPanel panel (*rig.proc);
+    expectTrue ("starts with a loaded reference", panel.start());
+    expect ("matching is forced on (was off)", rig.proc->params.getRawParameterValue (ParamIDs::matchMode)->load(), (float) MatchMode::RefToMix, 0.0);
+
+    // the audio really follows the hidden swap: X with swap = reference
+    rig.ph.time = 48000;
+    std::vector<float> out;
+    rig.proc->blindSwap.store (true);
+    setParam (*rig.proc, ParamIDs::ab, 0.0f);
+    rig.run (40, nullptr, &out);   // mix is silent, so only the reference can be heard
+    double level = 0.0;
+    for (size_t i = out.size() - 2048; i < out.size(); ++i) level = std::max (level, (double) std::abs (out[i]));
+    expectTrue ("X plays the reference when swapped", level > 0.01);
+
+    int expectedRef = 0;
+    for (int round = 0; round < BlindTestPanel::kRounds; ++round)
+    {
+        const bool swap = panel.currentSwap();
+        const bool preferY = round % 2 == 0;
+        expectedRef += (preferY != swap) ? 1 : 0;
+        panel.choose (preferY);
+    }
+    expect ("all rounds counted", panel.roundIndex(), BlindTestPanel::kRounds, 0);
+    expect ("reference choices decoded correctly", panel.referenceChosenCount(), expectedRef, 0);
+    expectTrue ("swap is cleared after the last round", ! rig.proc->blindSwap.load());
+
+    panel.stop();
+    expect ("matching restored to off", rig.proc->params.getRawParameterValue (ParamIDs::matchMode)->load(), (float) MatchMode::Off, 0.0);
+
+    Rig empty;
+    BlindTestPanel p2 (*empty.proc);
+    expectTrue ("refuses without a reference", ! p2.start());
+}
+
+static void testRelinkAndSnapshots()
+{
+    std::printf ("\n--- relink, snapshots, editor state ---\n");
+    auto a = sineWav ("relink_a.wav", 48000.0, 4.0, 1000.0, std::pow (10.0f, -20.0f / 20.0f));
+    auto b = sineWav ("relink_b.wav", 48000.0, 4.0, 1000.0, std::pow (10.0f, -10.0f / 20.0f));
+    Rig rig;
+    rig.proc->library.addFiles ({ a.getFullPathName() });
+    waitFor ([&] { auto e = rig.proc->library.getEntries(); return ! e.empty() && e[0].hasLoudness() && rig.proc->library.isActiveLoaded(); });
+    const int id = rig.proc->library.getActiveId();
+    rig.proc->library.relink (id, b);
+    waitFor ([&] { auto e = rig.proc->library.getEntries(); return ! e.empty() && e[0].hasLoudness() && e[0].file == b; });
+    const auto e = rig.proc->library.getEntries();
+    expectTrue ("relinked entry points at the new file", ! e.empty() && e[0].file == b && e[0].name == "relink_b");
+    expect ("relinked entry is re-analysed", e.empty() ? 0.0f : e[0].integratedLufs, -10.0, 0.15);
+
+    // snapshots survive the project
+    rig.ph.time = 0;
+    rig.run (48000 * 3 / 512, sine (300.0, 0.3f));
+    juce::Thread::sleep (300);
+    {
+        ViewData vd (*rig.proc);
+        waitFor ([&] { vd.refresh(); return vd.snap.hasAverageA; }, 60000);   // the analysis thread may be slow under sanitizers
+        expectTrue ("snapshot can be taken", vd.takeSnapshot());
+        vd.takeSnapshot(); vd.takeSnapshot(); vd.takeSnapshot();
+        expect ("snapshots are capped at 3", (double) vd.snapshots.size(), 3, 0);
+    }
+    juce::MemoryBlock state;
+    rig.proc->getStateInformation (state);
+    LuppProcessor restored;
+    restored.setStateInformation (state.getData(), (int) state.getSize());
+    ViewData vd2 (restored);
+    expect ("snapshots restored with the project", (double) vd2.snapshots.size(), 3, 0);
+
+    // editor remembers its size
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> ed (rig.proc->createEditor());
+        ed->setSize (1500, 950);
+    }
+    std::unique_ptr<juce::AudioProcessorEditor> ed2 (rig.proc->createEditor());
+    expectTrue ("editor reopens at the last size", ed2->getWidth() == 1500 && ed2->getHeight() == 950);
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI init;
@@ -720,6 +871,9 @@ int main()
     testStreaming();
     testLoopAndCues();
     testHistories();
+    testCompareModel();
+    testBlindTest();
+    testRelinkAndSnapshots();
     testThreadStress();
 
     tmpDir.deleteRecursively();

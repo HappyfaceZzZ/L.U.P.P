@@ -60,6 +60,10 @@ struct ReferenceEntry
     static ReferenceEntry fromValueTree (const juce::ValueTree&);
 };
 
+// Compact text form of a Profile (used for references and mix snapshots in the state)
+juce::String profileToString (const Profile&);
+std::shared_ptr<Profile> profileFromString (const juce::String&, bool hasDynamics);
+
 // Decoded audio of the active reference, resampled to the host rate, always stereo.
 struct ReferenceAudio
 {
@@ -96,6 +100,7 @@ public:
     void setInCorridor (int id, bool inCorridor);
     void setCue (int id, int cueIndex, double seconds);      // seconds < 0 clears
     void setLoop (int id, double startSeconds, double endSeconds);
+    void relink (int id, const juce::File& newFile);         // point an entry at another file and re-analyse
 
     std::vector<ReferenceEntry> getEntries() const;
     std::optional<ReferenceEntry> getActiveEntry() const;

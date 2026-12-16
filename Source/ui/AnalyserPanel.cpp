@@ -38,6 +38,13 @@ AnalyserPanel::AnalyserPanel (ViewData& d) : data (d), band (d, *this)
     corridorButton.setTooltip ("Average and spread of all references marked C in the list");
     levelButton.setTooltip ("Show every curve as if the tracks were equally loud (by integrated LUFS)");
 
+    snapshotButton.setTooltip ("Freeze the mix curve as a dashed line, to compare before and after a change (up to 3, kept with the project)");
+    clearSnapshotsButton.setTooltip ("Remove all snapshots");
+    snapshotButton.onClick = [this] { data.takeSnapshot(); update(); };
+    clearSnapshotsButton.onClick = [this] { data.clearSnapshots(); update(); };
+    addAndMakeVisible (snapshotButton);
+    addAndMakeVisible (clearSnapshotsButton);
+
     const float tilts[] = { 0.0f, 3.0f, 4.5f, 6.0f };
     int tiltIndex = 2;
     for (int i = 0; i < 4; ++i) if (std::abs (tilts[i] - v.tilt) < 0.01f) tiltIndex = i;
@@ -87,7 +94,8 @@ void AnalyserPanel::resized()
     auto place = [&] (juce::Component& c, int w) { c.setBounds (bar.removeFromLeft (w)); bar.removeFromLeft (4); };
     place (overlayButton, 66); place (splitButton, 50); bar.removeFromLeft (10);
     place (averageButton, 68); place (liveButton, 46); bar.removeFromLeft (10);
-    place (corridorButton, 72); place (levelButton, 88);
+    place (corridorButton, 72); place (levelButton, 88); bar.removeFromLeft (10);
+    place (snapshotButton, 72); place (clearSnapshotsButton, 46);
 
     auto placeRight = [&] (juce::Component& box, int w) { box.setBounds (bar.removeFromRight (w)); bar.removeFromRight (6); };
     placeRight (speedBox, 86);
@@ -139,6 +147,12 @@ void AnalyserPanel::update()
     {
         hint = "Play your mix to build its average spectrum";
     }
+
+    snapshotCurves.clear();
+    for (auto& snap : data.snapshots)
+        snapshotCurves.push_back ({ prepare (snap.profile->powerDb, data.offsetFor (snap.lufs)), snap.name });
+    clearSnapshotsButton.setEnabled (! data.snapshots.empty());
+    snapshotButton.setEnabled (data.mixProfile() != nullptr);
 
     refCurves.clear();
     auto addRef = [&] (const ReferenceEntry& e, bool isActive)
@@ -281,6 +295,10 @@ void AnalyserPanel::drawGraph (juce::Graphics& g, juce::Rectangle<float> a, bool
     if (showRefs && active != nullptr)
         graph::curve (g, active->db, a, y, active->colour, overlay ? 1.8f : 1.6f, overlay ? 0.08f : 0.32f);
 
+    if (showMix)
+        for (size_t i = 0; i < snapshotCurves.size(); ++i)
+            graph::dashed (g, graph::curvePath (snapshotCurves[i].first, a, y), mix.interpolatedWith (juce::Colours::white, 0.3f + 0.2f * (float) i), 1.6f);
+
     if (showMix && mixCurve.has_value())
         graph::curve (g, mixCurve->db, a, y, mix, overlay ? 2.0f : 1.6f, overlay ? 0.10f : 0.32f);
 
@@ -304,6 +322,9 @@ void AnalyserPanel::drawLegend (juce::Graphics& g, juce::Rectangle<float> a, boo
     struct Item { juce::Colour c; juce::String text; bool dashed; };
     std::vector<Item> items;
     if (showMix && mixCurve.has_value()) items.push_back ({ mix, "Mix", false });
+    if (showMix)
+        for (size_t i = 0; i < snapshotCurves.size(); ++i)
+            items.push_back ({ mix.interpolatedWith (juce::Colours::white, 0.3f + 0.2f * (float) i), snapshotCurves[i].second, true });
     if (showRefs)
     {
         for (auto& c : refCurves) items.push_back ({ c.colour, c.name, false });

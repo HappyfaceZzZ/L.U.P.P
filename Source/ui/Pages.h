@@ -7,6 +7,7 @@
 #include <optional>
 #include "ui/ViewData.h"
 #include "ui/BandController.h"
+#include "dsp/CompareModel.h"
 
 namespace lupp
 {
@@ -111,6 +112,21 @@ protected:
     std::vector<Line> hoverLines (juce::Rectangle<float>, float hz) override;
 private:
     juce::Rectangle<float> timeline, bandGraph, side;
+};
+
+class ComparePage : public Page
+{
+public:
+    explicit ComparePage (ViewData&);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void update() override;
+private:
+    juce::TextButton refButton { "Reference" }, corridorButton { "Corridor" };
+    juce::Rectangle<float> grid, bottom;
+    Comparison result;
+    std::vector<Suggestion> suggestions;
+    juce::String targetName, message;
 };
 
 class LoudnessPage : public Page

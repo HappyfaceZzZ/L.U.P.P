@@ -6,16 +6,31 @@ Färgerna är linsens färgfel: **cyan = A (mix)**, **magenta = B (referens)**.
 
 ## Sidor
 
-Analysytan har sex flikar. Bandisoleringen (dra i en frekvensgraf) fungerar på alla frekvenssidor, och A är alltid cyan och B magenta.
+Analysytan har sju flikar. Bandisoleringen (dra i en frekvensgraf) fungerar på alla frekvenssidor, och A är alltid cyan och B magenta.
 
 | Flik | Vad den visar |
 |---|---|
+| **Compare** | Jämför mixen med referensen (eller korridoren) i sju band: ton, bredd, dynamik och fas. Ger en matchningspoäng och konkreta förslag i klartext, till exempel "Add about 2.1 dB in the High mids (1.5k-5k Hz)" |
 | **Playback** | Vågform för referensen med mixens toppar ovanpå, fyra cue-punkter, loopregion, zoom och short-term-loudness för A och B under vågformen |
 | **Spectrum** | Spektrumet i Pro-Q-stil: överlagrat eller separat, snitt eller live, korridor, B vs A |
 | **Correlation** | Faskorrelation per band för A och B (rött där mixen är ur fas), korrelation för hela signalen, förlust vid mononedmixning och svagaste bandet |
 | **Stereo Image** | Spectral pan (vänster/höger per band), stereobredd per band eller mid/side-spektrum, vektorskop för A och B |
 | **Dynamics** | PSR över tid för A och B, banddynamik (hur mycket varje band rör sig, lägre = mer komprimerat), PSR/PLR/LRA |
 | **Loudness** | Short-term och momentary över tid för A och B mot målnivån, tabell med integrated/max/LRA/true peak/PLR, streamingnormalisering för 8 tjänster med förhandslyssning |
+
+### Smarta verktyg
+- **Compare:** en bandvis jämförelse som visar var mixen skiljer sig och vad du kan göra åt det. Allt är nivåmatchat via integrated loudness och bygger på mixens långtidssnitt sedan senaste reset
+- **Blind test:** X och Y är mixen och referensen i slumpad ordning, fem rundor. Nivåmatchningen slås på automatiskt (det som är starkare låter alltid bättre), och analysen döljs tills testet är klart
+- **Snapshot** (Spectrum): fryser mixens kurva som en streckad linje, så att du ser före och efter en ändring. Upp till 3 sparas, och de följer med projektet
+- **Snabbguide** (H eller ?): alla kortkommandon och musgester. Den visas automatiskt första gången
+- **Högerklick i referenslistan:** relinka en flyttad fil, visa i Utforskaren, flytta upp/ner, ta bort
+- **True peak i mätarna:** gul över −1 dBTP, röd över 0
+- **Dubbelklicka på en mätare** för att nollställa
+- **Save image:** sparar en PNG av hela fönstret
+- Fönstret öppnas i samma storlek som sist, och Add... kommer ihåg senaste mappen
+
+### Kortkommandon
+B växlar A/B, 1–9 väljer referens, upp/ner byter till föregående/nästa referens, M slår av och på mono, S slår av och på side, L växlar mellan Sync och Loop, Tab byter sida, Esc stänger av bandet och H visar guiden. Pluginfönstret måste ha tangentbordsfokus. I REAPER: högerklicka på FX-fönstrets titel och välj "Send all keyboard input to plug-in", eller använd `Scripts/LUPP_ToggleAB.lua`.
 
 ### Playback
 - **Sync:** referensen följer projektets tidslinje. Ett klick i vågformen flyttar referensen så att den punkten spelas där DAW:en står nu
@@ -72,12 +87,11 @@ Spotifys regler kommer från Spotify själva: −14 LUFS, höjning bara upp till
 
 ## Kommande
 
-- Blindtest (slumpad A/B med gissning)
 - Codec-förhandslyssning (MP3/AAC)
-- Automatisk linjering av egna mixversioner
 - Anteckningar per referens och cue-punkt
 - Sparade bandpresets
 - Helskärm
+- Automatisk linjering av referensen mot mixen (för egna mixversioner)
 
 ## Bygga på Windows
 
@@ -113,6 +127,7 @@ build\LuppHostTest_artefacts\Release\LuppHostTest.exe "build\LUPP_artefacts\Rele
 ```
 
 - `LoudnessTest` kör EBU Tech 3341/3342-fallen (integrated med gating, LRA) i 44,1, 48 och 96 kHz.
+- `RobustnessTest` testar också jämförelsemodellen (identiska och kända skillnader, nivåkompensation, förslagen, fasflaggning, korridor), blindtestet (att ljudet verkligen följer den dolda växlingen, att svaren räknas rätt och att inställningarna återställs), relink, snapshots i projektet och att fönsterstorleken sparas.
 - `RobustnessTest` testar också true peak (inter-sample-toppar vid 44,1–192 kHz), stereoanalysen (identisk, inverterad, okorrelerad och enkanalig signal), banddynamik, Spotifys normaliseringsregler (deras eget exempel), loopläget (sampel-exakt och klickfritt), cue-punkter, negativ startpunkt och tidslinjehistorik/PSR, både live och offline.
 - `RobustnessTest` testar exakt synk (sampel för sampel mot referensfilen), att alla övergångar är klickfria (hopp, play/stopp, referensbyte, A/B, bandet), bandfiltrens dämpning, referenslistans gränsfall (fler än 16 filer, dubbletter, mono, trasiga och saknade filer, tysta filer), byte av samplerate, alla matchningslägen, udda värdar (för stora block, block på 1 sampel, ingen transport, skräp-state) och ett stresstest med flera trådar.
 - `LuppHostTest` laddar den färdiga `.vst3`-filen på samma sätt som en DAW och kontrollerar 5 samplerates × 6 blockstorlekar, slumpade blockstorlekar, 2000 slumpade parameterändringar under uppspelning, parametrarnas text, att state sparas och läses in igen, att offline-rendering är bit-exakt, prepare/release-cykler och 8 instanser samtidigt.
@@ -144,7 +159,9 @@ Source/
   ui/ViewData.*         gemensam data för alla sidor, vyinställningar
   ui/BandController.*   bandisolering på alla frekvensgrafer
   ui/GraphUtils.h       ritfunktioner för grafer
-  ui/Pages.*            flikrad, Playback, Correlation, Stereo Image, Dynamics, Loudness
+  ui/Pages.*            flikrad, Compare, Playback, Correlation, Stereo Image, Dynamics, Loudness
+  ui/Overlays.*         blindtest och snabbguide
+  dsp/CompareModel.h    bandvis jämförelse, matchningspoäng och förslag (testbar utan GUI)
   ui/AnalyserPanel.*    spektrumvyn
   ui/Theme.h            färger, typsnitt, LookAndFeel
 Scripts/                REAPER-script

@@ -5,6 +5,7 @@
 #include "ui/Theme.h"
 #include "ui/AnalyserPanel.h"
 #include "ui/Pages.h"
+#include "ui/Overlays.h"
 #include <map>
 
 namespace lupp
@@ -17,12 +18,13 @@ class ABSwitch : public juce::Component,
 public:
     std::function<void()> onToggle;
     void setState (bool isB) { if (isB != b) { b = isB; repaint(); } }
+    void setBlind (bool shouldBeBlind) { if (shouldBeBlind != blind) { blind = shouldBeBlind; repaint(); } }
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override { if (onToggle) onToggle(); }
     void mouseEnter (const juce::MouseEvent&) override { hover = true; repaint(); }
     void mouseExit (const juce::MouseEvent&) override  { hover = false; repaint(); }
 private:
-    bool b = false, hover = false;
+    bool b = false, hover = false, blind = false;
 };
 
 // Loudness panel for one side (A = mix or B = reference)
@@ -32,6 +34,9 @@ public:
     MeterPanel (const LoudnessMeter& m, bool isReference) : meter (m), isRef (isReference) {}
     void setActive (bool a)                 { active = a; }
     void setGainDb (float g)                { gainDb = g; }
+    void setTruePeak (float db)             { truePeakDb = db; }
+    std::function<void()> onDoubleClick;
+    void mouseDoubleClick (const juce::MouseEvent&) override { if (onDoubleClick) onDoubleClick(); }
     void setTrackInfo (const juce::String& n, float fileLufs) { trackName = n; trackLufs = fileLufs; }
     void setInactiveMessage (const juce::String& m) { inactiveMessage = m; }
     void paint (juce::Graphics&) override;
@@ -40,7 +45,7 @@ private:
     const LoudnessMeter& meter;
     const bool isRef;
     bool active = false;
-    float gainDb = 0.0f, trackLufs = std::numeric_limits<float>::quiet_NaN();
+    float gainDb = 0.0f, trackLufs = std::numeric_limits<float>::quiet_NaN(), truePeakDb = -100.0f;
     juce::String trackName, inactiveMessage;
 };
 
@@ -51,6 +56,7 @@ class ReferenceList : public juce::Component,
 public:
     explicit ReferenceList (ReferenceLibrary& lib) : library (lib) {}
     void refresh();
+    std::function<void (int id)> onRelink;
     void setDropHighlight (bool h) { if (h != dropHighlight) { dropHighlight = h; repaint(); } }
 
     void paint (juce::Graphics&) override;
@@ -110,6 +116,7 @@ private:
 
     ViewData viewData;
     PageTabs tabs;
+    ComparePage comparePage;
     AnalyserPanel spectrumPage;
     PlaybackPage playbackPage;
     CorrelationPage correlationPage;
@@ -121,6 +128,16 @@ private:
 
     juce::TextButton addButton { "Add..." };
     juce::TextButton resetButton { "Reset meters" };
+    juce::TextButton blindButton { "Blind test" }, helpButton { "?" }, saveImageButton { "Save image" };
+    BlindTestPanel blindPanel { proc };
+    HelpOverlay helpOverlay;
+    void relinkReference (int id);
+    void saveImage();
+    void cycleReference (int delta);
+    void flash (const juce::String& message);
+    juce::String flashMessage;
+    juce::uint32 flashUntil = 0;
+    bool sizeRestored = false;   // don't save the window size until the saved one is applied
     juce::TextButton alignButton { "Align to playhead" };
 
     juce::OwnedArray<juce::TextButton> monitorButtons;
