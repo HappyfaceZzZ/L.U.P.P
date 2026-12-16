@@ -226,12 +226,16 @@ void AnalyserPanel::update()
 
     // A
     mixCurve.reset();
+    hasRawMix = hasRawRef = false;
     const bool haveMix = view.live ? snap.hasLiveA : snap.hasAverageA;
     if (haveMix)
     {
         Curve c;
         c.db = view.live ? snap.liveA : snap.averageA;
-        prepareCurve (c.db, offsetFor (proc.meterMix.integrated()));
+        const float off = offsetFor (proc.meterMix.integrated());
+        for (size_t i = 0; i < rawMix.size(); ++i) rawMix[i] = c.db[i] + off;
+        hasRawMix = true;
+        prepareCurve (c.db, off);
         c.colour = mix;
         c.name = "A  Mix";
         c.isMix = true;
@@ -256,6 +260,12 @@ void AnalyserPanel::update()
         {
             if (! e.hasSpectrum()) return;
             std::copy (e.spectrumDb.begin(), e.spectrumDb.end(), c.db.begin());
+        }
+        if (isActive)
+        {
+            const float off = offsetFor (e.integratedLufs);
+            for (size_t i = 0; i < rawRef.size(); ++i) rawRef[i] = c.db[i] + off;
+            hasRawRef = true;
         }
         prepareCurve (c.db, offsetFor (e.integratedLufs));
         c.colour = colours.count (e.id) ? colours.at (e.id) : ref;
@@ -297,6 +307,24 @@ void AnalyserPanel::update()
             }
             hasCorridor = true;
         }
+    }
+
+    // B vs A inside the isolated band (power average, no tilt, no smoothing)
+    bandDiffDb.reset();
+    const auto band = readBand();
+    if (band.on && hasRawMix && hasRawRef)
+    {
+        double pa = 0.0, pb = 0.0; int n = 0;
+        for (int i = 0; i < SpectrumCore::kGridSize; ++i)
+        {
+            const float f = SpectrumCore::gridFrequency (i);
+            if (f < band.lo || f > band.hi) continue;
+            pa += std::pow (10.0, rawMix[(size_t) i] / 10.0);
+            pb += std::pow (10.0, rawRef[(size_t) i] / 10.0);
+            ++n;
+        }
+        if (n > 0 && pa > 0.0 && pb > 0.0)
+            bandDiffDb = (float) (10.0 * std::log10 (pb / pa));
     }
 
     repaint();
@@ -525,6 +553,7 @@ void AnalyserPanel::drawGraph (juce::Graphics& g, juce::Rectangle<float> a, bool
         g.drawText (title, a.reduced (10.0f, 8.0f).removeFromTop (14.0f), juce::Justification::centredLeft);
     }
 
+    drawBand (g, a, a == graphA);
     drawLegend (g, a, showMix, showRefs);
     drawHover (g, a, showMix, showRefs);
 }
@@ -543,6 +572,8 @@ void AnalyserPanel::drawLegend (juce::Graphics& g, juce::Rectangle<float> a, boo
 
     g.setFont (font (11.5f));
     float y = a.getY() + 8.0f;
+    if (readBand().on && a == graphA)
+        y += 34.0f;   // leave room for the band chip
     for (auto& it : items)
     {
         auto row = juce::Rectangle<float> (a.getRight() - 210.0f, y, 170.0f, 16.0f);
@@ -603,6 +634,7 @@ void AnalyserPanel::drawHover (juce::Graphics& g, juce::Rectangle<float> a, bool
 void AnalyserPanel::mouseMove (const juce::MouseEvent& e)
 {
     hover = e.position;
+    updateCursor (e.position);
     repaint();
 }
 
@@ -610,6 +642,295 @@ void AnalyserPanel::mouseExit (const juce::MouseEvent&)
 {
     hover.reset();
     repaint();
+}
+
+// ---------------------------------------------------------------------------
+// Band isolation
+// ---------------------------------------------------------------------------
+
+AnalyserPanel::BandState AnalyserPanel::readBand() const
+{
+    BandState b;
+    b.on    = proc.params.getRawParameterValue (ParamIDs::bandOn)->load() > 0.5f;
+    b.mode  = (int) proc.params.getRawParameterValue (ParamIDs::bandMode)->load();
+    b.lo    = proc.params.getRawParameterValue (ParamIDs::bandLow)->load();
+    b.hi    = proc.params.getRawParameterValue (ParamIDs::bandHigh)->load();
+    b.steep = (int) proc.params.getRawParameterValue (ParamIDs::bandSlope)->load() == 1;
+    if (b.hi < b.lo) std::swap (b.lo, b.hi);
+    return b;
+}
+
+void AnalyserPanel::writeBand (const BandState& b)
+{
+    auto set = [this] (const char* id, float v)
+    {
+        if (auto* p = proc.params.getParameter (id))
+        {
+            const float norm = p->convertTo0to1 (v);
+            if (std::abs (p->getValue() - norm) > 1.0e-6f)
+                p->setValueNotifyingHost (norm);
+        }
+    };
+    float lo = juce::jlimit (20.0f, 20000.0f, juce::jmin (b.lo, b.hi));
+    float hi = juce::jlimit (20.0f, 20000.0f, juce::jmax (b.lo, b.hi));
+    if (hi < lo * 1.12f) { const float c = std::sqrt (lo * hi); lo = c / 1.06f; hi = c * 1.06f; }
+    set (ParamIDs::bandLow, lo);
+    set (ParamIDs::bandHigh, hi);
+    set (ParamIDs::bandMode, (float) b.mode);
+    set (ParamIDs::bandSlope, b.steep ? 1.0f : 0.0f);
+    set (ParamIDs::bandOn, b.on ? 1.0f : 0.0f);
+    update();
+}
+
+void AnalyserPanel::beginBandGesture()
+{
+    if (gestureOpen) return;
+    gestureOpen = true;
+    for (auto* id : { ParamIDs::bandOn, ParamIDs::bandMode, ParamIDs::bandLow, ParamIDs::bandHigh })
+        if (auto* p = proc.params.getParameter (id)) p->beginChangeGesture();
+}
+
+void AnalyserPanel::endBandGesture()
+{
+    if (! gestureOpen) return;
+    gestureOpen = false;
+    for (auto* id : { ParamIDs::bandOn, ParamIDs::bandMode, ParamIDs::bandLow, ParamIDs::bandHigh })
+        if (auto* p = proc.params.getParameter (id)) p->endChangeGesture();
+}
+
+void AnalyserPanel::setBandOff()
+{
+    auto b = readBand();
+    if (! b.on) return;
+    b.on = false;
+    beginBandGesture();
+    writeBand (b);
+    endBandGesture();
+}
+
+juce::Rectangle<float> AnalyserPanel::graphAt (juce::Point<float> p) const
+{
+    if (graphA.contains (p)) return graphA;
+    if (graphB.contains (p)) return graphB;
+    return {};
+}
+
+void AnalyserPanel::updateCursor (juce::Point<float> p)
+{
+    const auto a = graphAt (p);
+    if (a.isEmpty()) { setMouseCursor (juce::MouseCursor::NormalCursor); return; }
+
+    const auto b = readBand();
+    if (chipSolo.contains (p) || chipMute.contains (p) || chipSlope.contains (p) || chipClose.contains (p))
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    else if (b.on && (std::abs (p.x - xForFreq (b.lo, a)) < 6.0f || std::abs (p.x - xForFreq (b.hi, a)) < 6.0f))
+        setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
+    else if (b.on && p.x > xForFreq (b.lo, a) && p.x < xForFreq (b.hi, a))
+        setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+    else
+        setMouseCursor (juce::MouseCursor::CrosshairCursor);
+}
+
+void AnalyserPanel::mouseDown (const juce::MouseEvent& e)
+{
+    const auto p = e.position;
+    auto b = readBand();
+
+    // Chip buttons
+    if (b.on)
+    {
+        if (chipSolo.contains (p))  { b.mode = 0; beginBandGesture(); writeBand (b); endBandGesture(); return; }
+        if (chipMute.contains (p))  { b.mode = 1; beginBandGesture(); writeBand (b); endBandGesture(); return; }
+        if (chipSlope.contains (p)) { b.steep = ! b.steep; beginBandGesture(); writeBand (b); endBandGesture(); return; }
+        if (chipClose.contains (p)) { setBandOff(); return; }
+    }
+
+    const auto a = graphAt (p);
+    if (a.isEmpty()) return;
+    const float hz = freqForX (p.x, a);
+    beginBandGesture();
+
+    if (e.mods.isAltDown())
+    {
+        // Temporary audition band that follows the mouse
+        beforeAudition = b;
+        drag = Drag::Audition;
+        dragWidthLog = b.on ? std::log2 (b.hi / b.lo) : 1.0f;
+        writeBand ({ true, 0, hz / std::pow (2.0f, dragWidthLog * 0.5f), hz * std::pow (2.0f, dragWidthLog * 0.5f), b.steep });
+        return;
+    }
+
+    const float xLo = xForFreq (b.lo, a), xHi = xForFreq (b.hi, a);
+    if (b.on && std::abs (p.x - xLo) < 6.0f)      drag = Drag::EdgeLow;
+    else if (b.on && std::abs (p.x - xHi) < 6.0f) drag = Drag::EdgeHigh;
+    else if (b.on && p.x > xLo && p.x < xHi)
+    {
+        drag = Drag::Move;
+        dragOffsetLog = std::log2 (hz / b.lo);
+        dragWidthLog = std::log2 (b.hi / b.lo);
+    }
+    else
+    {
+        drag = Drag::Create;
+        dragAnchorHz = hz;
+    }
+}
+
+void AnalyserPanel::mouseDrag (const juce::MouseEvent& e)
+{
+    hover = e.position;
+    const auto a = graphAt (e.mouseDownPosition).isEmpty() ? graphA : graphAt (e.mouseDownPosition);
+    const float hz = freqForX (e.position.x, a);
+    auto b = readBand();
+
+    switch (drag)
+    {
+        case Drag::None: return;
+        case Drag::Create:
+            if (e.getDistanceFromDragStart() < 4) return;
+            b.on = true;
+            b.lo = juce::jmin (dragAnchorHz, hz);
+            b.hi = juce::jmax (dragAnchorHz, hz);
+            break;
+        case Drag::EdgeLow:  b.lo = juce::jmin (hz, b.hi / 1.12f); break;
+        case Drag::EdgeHigh: b.hi = juce::jmax (hz, b.lo * 1.12f); break;
+        case Drag::Move:
+        {
+            float lo = hz / std::pow (2.0f, dragOffsetLog);
+            lo = juce::jlimit (20.0f, 20000.0f / std::pow (2.0f, dragWidthLog), lo);
+            b.lo = lo;
+            b.hi = lo * std::pow (2.0f, dragWidthLog);
+            break;
+        }
+        case Drag::Audition:
+            b.on = true; b.mode = 0;
+            b.lo = hz / std::pow (2.0f, dragWidthLog * 0.5f);
+            b.hi = hz * std::pow (2.0f, dragWidthLog * 0.5f);
+            break;
+    }
+    writeBand (b);
+}
+
+void AnalyserPanel::mouseUp (const juce::MouseEvent&)
+{
+    if (drag == Drag::Audition)
+        writeBand (beforeAudition);
+    drag = Drag::None;
+    endBandGesture();
+}
+
+void AnalyserPanel::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    const auto a = graphAt (e.position);
+    if (a.isEmpty()) return;
+    const float hz = freqForX (e.position.x, a);
+    auto b = readBand();
+    b.on = true;
+    b.lo = hz / std::sqrt (2.0f);   // one octave around the click
+    b.hi = hz * std::sqrt (2.0f);
+    beginBandGesture();
+    writeBand (b);
+    endBandGesture();
+}
+
+void AnalyserPanel::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
+{
+    auto b = readBand();
+    const auto a = graphAt (e.position);
+    if (! b.on || a.isEmpty()) return;
+
+    // Widen / narrow around the band's centre
+    const float centre = std::sqrt (b.lo * b.hi);
+    float width = std::log2 (b.hi / b.lo);
+    width = juce::jlimit (1.0f / 6.0f, 9.0f, width * std::pow (2.0f, -w.deltaY * 1.5f));
+    b.lo = centre / std::pow (2.0f, width * 0.5f);
+    b.hi = centre * std::pow (2.0f, width * 0.5f);
+    beginBandGesture();
+    writeBand (b);
+    endBandGesture();
+}
+
+void AnalyserPanel::drawBand (juce::Graphics& g, juce::Rectangle<float> a, bool withChip)
+{
+    const auto b = readBand();
+    if (withChip) chipSolo = chipMute = chipSlope = chipClose = {};
+
+    if (! b.on)
+    {
+        if (withChip)
+        {
+            g.setFont (font (11.0f));
+            g.setColour (textFaint.brighter (0.2f));
+            g.drawText (juce::String (juce::CharPointer_UTF8 ("Drag to isolate a band  \xc2\xb7  double-click for one octave  \xc2\xb7  Alt-drag to audition")),
+                        a.reduced (10.0f, 22.0f).removeFromBottom (14.0f), juce::Justification::centredLeft);
+        }
+        return;
+    }
+
+    const float xLo = xForFreq (b.lo, a), xHi = xForFreq (b.hi, a);
+    const auto shade = juce::Colours::black.withAlpha (0.55f);
+    g.setColour (shade);
+    if (b.mode == 0)
+    {
+        g.fillRect (juce::Rectangle<float>::leftTopRightBottom (a.getX(), a.getY(), xLo, a.getBottom()));
+        g.fillRect (juce::Rectangle<float>::leftTopRightBottom (xHi, a.getY(), a.getRight(), a.getBottom()));
+    }
+    else
+    {
+        auto muted = juce::Rectangle<float>::leftTopRightBottom (xLo, a.getY(), xHi, a.getBottom());
+        g.fillRect (muted);
+        g.setColour (juce::Colours::white.withAlpha (0.05f));
+        for (float x = muted.getX() - muted.getHeight(); x < muted.getRight(); x += 10.0f)
+            g.drawLine (juce::Line<float> (x, muted.getBottom(), x + muted.getHeight(), muted.getY()).withShortenedStart (0.0f), 1.0f);
+    }
+
+    g.setColour (juce::Colours::white.withAlpha (0.7f));
+    g.fillRect (xLo - 1.0f, a.getY(), 2.0f, a.getHeight());
+    g.fillRect (xHi - 1.0f, a.getY(), 2.0f, a.getHeight());
+
+    if (! withChip) return;
+
+    // Chip: mode, range, B vs A, buttons
+    juce::String label = freqText (b.lo) + juce::String (juce::CharPointer_UTF8 (" \xe2\x80\x93 ")) + freqText (b.hi);
+    if (bandDiffDb.has_value())
+        label << "    B vs A  " << (*bandDiffDb > 0 ? "+" : "") << juce::String (*bandDiffDb, 1) << " dB";
+
+    g.setFont (font (12.0f, true));
+    const float textW = juce::GlyphArrangement::getStringWidth (font (12.0f, true), label) + 16.0f;
+    const float chipW = textW + 52.0f + 52.0f + 52.0f + 26.0f + 10.0f;
+    const float centre = juce::jlimit (a.getX() + chipW * 0.5f + 6.0f, a.getRight() - chipW * 0.5f - 6.0f, (xLo + xHi) * 0.5f);
+    auto chip = juce::Rectangle<float> (centre - chipW * 0.5f, a.getY() + 8.0f, chipW, 26.0f);
+
+    g.setColour (panel.withAlpha (0.96f));
+    g.fillRoundedRectangle (chip, 6.0f);
+    g.setColour (outline.brighter (0.2f));
+    g.drawRoundedRectangle (chip, 6.0f, 1.0f);
+
+    auto inner = chip.reduced (4.0f, 3.0f);
+    auto button = [&] (juce::Rectangle<float> r, const juce::String& t, bool on, juce::Colour c)
+    {
+        g.setColour (on ? c.withAlpha (0.9f) : panelHi);
+        g.fillRoundedRectangle (r, 4.0f);
+        g.setColour (on ? juce::Colours::black : textDim);
+        g.setFont (font (11.0f, true));
+        g.drawText (t, r, juce::Justification::centred);
+    };
+    chipSolo  = inner.removeFromLeft (50.0f);  inner.removeFromLeft (2.0f);
+    chipMute  = inner.removeFromLeft (50.0f);  inner.removeFromLeft (2.0f);
+    chipSlope = inner.removeFromLeft (50.0f);
+    chipClose = inner.removeFromRight (22.0f);
+    button (chipSolo, "SOLO", b.mode == 0, juce::Colour (0xffffd23f));
+    button (chipMute, "MUTE", b.mode == 1, bad);
+    button (chipSlope, b.steep ? "48 dB" : "24 dB", false, text);
+
+    g.setColour (textDim);
+    const auto cx = chipClose.reduced (6.0f);
+    g.drawLine (cx.getX(), cx.getY(), cx.getRight(), cx.getBottom(), 1.5f);
+    g.drawLine (cx.getRight(), cx.getY(), cx.getX(), cx.getBottom(), 1.5f);
+
+    g.setFont (font (12.0f, true));
+    g.setColour (text);
+    g.drawText (label, inner, juce::Justification::centred);
 }
 
 } // namespace lupp

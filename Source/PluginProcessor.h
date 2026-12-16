@@ -5,6 +5,7 @@
 #include "ReferenceLibrary.h"
 #include "dsp/LoudnessMeter.h"
 #include "dsp/SpectrumAnalyser.h"
+#include "dsp/BandIsolator.h"
 
 namespace lupp
 {
@@ -16,6 +17,11 @@ namespace ParamIDs
     inline constexpr auto matchMode = "matchMode";
     inline constexpr auto target    = "target";
     inline constexpr auto offset    = "offset";
+    inline constexpr auto bandOn    = "bandOn";
+    inline constexpr auto bandMode  = "bandMode";
+    inline constexpr auto bandLow   = "bandLow";
+    inline constexpr auto bandHigh  = "bandHigh";
+    inline constexpr auto bandSlope = "bandSlope";
 }
 
 enum class MonitorMode { Stereo = 0, Mono, Left, Right, Sides };
@@ -63,6 +69,7 @@ public:
 
     void resetMeters()  { resetRequested.store (true); analyser.resetAverage(); }
     void toggleAB();
+    void setParam (const char* id, float plainValue);   // message thread helper with host notification
 
     std::atomic<float> appliedMixGainDb { 0.0f }, appliedRefGainDb { 0.0f };
     std::atomic<bool>  hostPlaying { false };
@@ -76,16 +83,29 @@ private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     void computeTargetGains (float& mixDb, float& refDb) const;
 
-    juce::AudioBuffer<float> refBuffer;
+    juce::AudioBuffer<float> refBuffer, jumpScratch;
+    BandIsolator band;
+
+    // Transport-jump crossfade state (audio thread only)
+    bool wasPlaying = false;
+    juce::int64 expectedRefStart = 0;
+    juce::int64 fadeFromPos = 0;
+    bool fadeFromValid = false;
+    int fadeRemaining = 0, fadeLength = 240;
     juce::SmoothedValue<float> abSmooth, mixGainSmooth, refGainSmooth;
     std::atomic<bool> resetRequested { false };
-    int lastActiveId = -1;
+    int lastPlayedId = -1;
 
     std::atomic<float>* abParam = nullptr;
     std::atomic<float>* monitorParam = nullptr;
     std::atomic<float>* matchParam = nullptr;
     std::atomic<float>* targetParam = nullptr;
     std::atomic<float>* offsetParam = nullptr;
+    std::atomic<float>* bandOnParam = nullptr;
+    std::atomic<float>* bandModeParam = nullptr;
+    std::atomic<float>* bandLowParam = nullptr;
+    std::atomic<float>* bandHighParam = nullptr;
+    std::atomic<float>* bandSlopeParam = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LuppProcessor)
 };

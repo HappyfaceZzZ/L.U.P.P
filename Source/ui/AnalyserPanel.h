@@ -41,6 +41,14 @@ public:
     void resized() override;
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+
+    // Band isolation, also used by the editor's keyboard shortcuts
+    void setBandOff();
 
 private:
     using Grid = SpectrumCore::Grid;
@@ -67,6 +75,26 @@ private:
     float freqForX (float x, juce::Rectangle<float> area) const;
     float yForDb (float db, juce::Rectangle<float> area) const;
     static float valueAt (const Grid&, float hz);
+
+    // --- band isolation ---
+    struct BandState { bool on = false; int mode = 0; float lo = 250.0f, hi = 2500.0f; bool steep = true; };
+    BandState readBand() const;
+    void writeBand (const BandState&);
+    void beginBandGesture();
+    void endBandGesture();
+    juce::Rectangle<float> graphAt (juce::Point<float>) const;
+    void drawBand (juce::Graphics&, juce::Rectangle<float> area, bool withChip);
+    void updateCursor (juce::Point<float>);
+
+    enum class Drag { None, Create, EdgeLow, EdgeHigh, Move, Audition };
+    Drag drag = Drag::None;
+    float dragAnchorHz = 1000.0f, dragOffsetLog = 0.0f, dragWidthLog = 1.0f;
+    BandState beforeAudition;
+    bool gestureOpen = false;
+    juce::Rectangle<float> chipSolo, chipMute, chipSlope, chipClose;
+    std::optional<float> bandDiffDb;     // B vs A inside the band (long-term or live, level matched)
+    Grid rawMix {}, rawRef {};
+    bool hasRawMix = false, hasRawRef = false;
 
     LuppProcessor& proc;
     ViewSettings view;

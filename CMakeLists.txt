@@ -78,4 +78,19 @@ if(LUPP_BUILD_TESTS)
     target_compile_definitions(ProcessorTest PRIVATE $<TARGET_PROPERTY:LUPP,COMPILE_DEFINITIONS>)
     target_compile_features(ProcessorTest PRIVATE cxx_std_20)
     target_link_libraries(ProcessorTest PRIVATE LUPP)
+
+    add_executable(RobustnessTest Tests/RobustnessTest.cpp)
+    target_include_directories(RobustnessTest PRIVATE Source $<TARGET_PROPERTY:LUPP,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(RobustnessTest PRIVATE $<TARGET_PROPERTY:LUPP,COMPILE_DEFINITIONS>)
+    target_compile_features(RobustnessTest PRIVATE cxx_std_20)
+    target_link_libraries(RobustnessTest PRIVATE LUPP)
+
+    # Loads the built VST3 like a DAW and validates it (pluginval-style checks)
+    juce_add_console_app(LuppHostTest PRODUCT_NAME "LuppHostTest")
+    target_sources(LuppHostTest PRIVATE Tests/HostTest.cpp)
+    target_compile_definitions(LuppHostTest PRIVATE
+        JUCE_PLUGINHOST_VST3=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(LuppHostTest PRIVATE
+        juce::juce_audio_processors juce::juce_audio_formats
+        juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 endif()

@@ -120,7 +120,7 @@ void ReferenceLibrary::restoreEntry (const ReferenceEntry& cached)
         if (! e.file.existsAsFile())
         {
             e.status = ReferenceEntry::Status::Error;
-            e.error = "Filen hittades inte";
+            e.error = "File not found";
         }
         else if (e.fileModTime != 0
                  && e.fileModTime == e.file.getLastModificationTime().toMilliseconds()
@@ -192,16 +192,27 @@ void ReferenceLibrary::clear()
 
 void ReferenceLibrary::setActive (int id)
 {
+    if (id != 0 && id == activeId.load())
+        return;   // already selected
+
     activeId.store (id);
 
-    // Drop the old audio straight away so B goes silent instead of playing the wrong track.
-    std::shared_ptr<ReferenceAudio> old;
+    // The old reference keeps playing until the new one is decoded; the loader then
+    // swaps them and the audio thread crossfades. With nothing selected, fade out now.
+    if (id == 0)
     {
-        const juce::SpinLock::ScopedLockType sl (audioLock);
-        std::swap (old, activeAudio);
+        std::shared_ptr<ReferenceAudio> toFree;
+        {
+            const juce::SpinLock::ScopedLockType sl (audioLock);
+            toFree = std::move (previousAudio);
+            previousAudio = std::move (activeAudio);
+            activeAudio = nullptr;
+            switchFadePos = 0;
+            previousFinished.store (false);
+        }
+        activeLength.store (0);
+        toFree.reset();   // freed on the message thread, never on the audio thread
     }
-    activeLength.store (0);
-    old.reset();   // freed here on the message thread, never on the audio thread
 
     {
         const juce::ScopedLock sl (entriesLock);
@@ -258,30 +269,95 @@ bool ReferenceLibrary::isActiveLoaded() const
 // Audio thread
 // ---------------------------------------------------------------------------
 
-bool ReferenceLibrary::readActive (juce::AudioBuffer<float>& dest, juce::int64 startSample, int numSamples) const
+void ReferenceLibrary::prepareAudio (double sampleRate, int maxBlockSize)
+{
+    const juce::SpinLock::ScopedLockType sl (audioLock);
+    switchScratch.setSize (2, juce::jmax (1, maxBlockSize), false, true, false);
+    switchFadeLength = juce::jmax (32, (int) std::lround (sampleRate * 0.01));   // 10 ms
+}
+
+namespace
+{
+    // Copies [start, start + n) of a reference into dest (silence outside the file)
+    void copyRange (const ReferenceAudio& audio, juce::AudioBuffer<float>& dest, juce::int64 start, int n)
+    {
+        const int chans = juce::jmin (2, dest.getNumChannels());
+        for (int ch = 0; ch < chans; ++ch)
+            dest.clear (ch, 0, n);
+
+        const auto from = std::max<juce::int64> (start, 0);
+        const auto to   = std::min<juce::int64> (start + n, audio.length);
+        if (to <= from)
+            return;
+
+        for (int ch = 0; ch < chans; ++ch)
+            dest.copyFrom (ch, (int) (from - start), audio.buffer, ch, (int) from, (int) (to - from));
+    }
+}
+
+int ReferenceLibrary::readActive (juce::AudioBuffer<float>& dest, juce::int64 startSample, int numSamples)
+{
+    const juce::SpinLock::ScopedTryLockType tl (audioLock);
+    if (! tl.isLocked())
+    {
+        dest.clear (0, numSamples);
+        return -1;
+    }
+
+    if (activeAudio != nullptr)
+        copyRange (*activeAudio, dest, startSample, numSamples);
+    else
+        dest.clear (0, numSamples);
+
+    // Crossfade out the reference we just switched away from
+    if (previousAudio != nullptr && ! previousFinished.load())
+    {
+        if (switchFadePos < switchFadeLength && switchScratch.getNumSamples() >= numSamples)
+        {
+            copyRange (*previousAudio, switchScratch, startSample, numSamples);
+            for (int ch = 0; ch < juce::jmin (2, dest.getNumChannels()); ++ch)
+            {
+                auto* d = dest.getWritePointer (ch);
+                const auto* p = switchScratch.getReadPointer (ch);
+                for (int i = 0; i < numSamples; ++i)
+                {
+                    const float w = juce::jlimit (0.0f, 1.0f, (float) (switchFadePos + i) / (float) switchFadeLength);
+                    d[i] = d[i] * w + p[i] * (1.0f - w);
+                }
+            }
+            switchFadePos += numSamples;
+        }
+        if (switchFadePos >= switchFadeLength || switchScratch.getNumSamples() < numSamples)
+            previousFinished.store (true);   // the loader thread frees it
+    }
+
+    return activeAudio != nullptr ? activeAudio->entryId : 0;
+}
+
+bool ReferenceLibrary::readAt (juce::AudioBuffer<float>& dest, juce::int64 startSample, int numSamples) const
 {
     const juce::SpinLock::ScopedTryLockType tl (audioLock);
     if (! tl.isLocked() || activeAudio == nullptr)
         return false;
-
-    const auto& src = activeAudio->buffer;
-    const auto length = activeLength.load();
-
-    for (int ch = 0; ch < juce::jmin (2, dest.getNumChannels()); ++ch)
-        dest.clear (ch, 0, numSamples);
-
-    // Overlap of [startSample, startSample + numSamples) with [0, length)
-    const auto from = std::max<juce::int64> (startSample, 0);
-    const auto to   = std::min<juce::int64> (startSample + numSamples, length);
-    if (to <= from)
-        return true;   // outside the file: silence
-
-    const int destOffset = (int) (from - startSample);
-    const int count = (int) (to - from);
-    for (int ch = 0; ch < juce::jmin (2, dest.getNumChannels()); ++ch)
-        dest.copyFrom (ch, destOffset, src, ch, (int) from, count);
-
+    copyRange (*activeAudio, dest, startSample, numSamples);
     return true;
+}
+
+void ReferenceLibrary::releaseFinishedPrevious()
+{
+    if (! previousFinished.load())
+        return;
+
+    std::shared_ptr<ReferenceAudio> toFree;
+    {
+        const juce::SpinLock::ScopedLockType sl (audioLock);
+        if (! previousFinished.load())
+            return;
+        toFree = std::move (previousAudio);
+        previousAudio = nullptr;
+        previousFinished.store (false);
+    }
+    toFree.reset();
 }
 
 // ---------------------------------------------------------------------------
@@ -292,6 +368,8 @@ void ReferenceLibrary::run()
 {
     while (! threadShouldExit())
     {
+        releaseFinishedPrevious();
+
         if (reloadRequested.exchange (false))
         {
             loadActive();
@@ -308,7 +386,7 @@ void ReferenceLibrary::run()
         if (hasPending)
             analysePending();
         else
-            wait (-1);
+            wait (100);
     }
 }
 
@@ -347,11 +425,11 @@ void ReferenceLibrary::loadActive()
     };
 
     auto reader = openReader (file);
-    if (reader == nullptr) { fail ("Kunde inte läsa filen"); return; }
+    if (reader == nullptr) { fail ("Can't read file"); return; }
 
     juce::AudioBuffer<float> decoded;
     juce::int64 length = 0;
-    if (! decodeStereo (*reader, decoded, length)) { fail ("Tom eller för lång fil"); return; }
+    if (! decodeStereo (*reader, decoded, length)) { fail ("Empty or over 30 min"); return; }
 
     // Analyse at the file's own rate (more accurate than after resampling)
     if (needsAnalysis)
@@ -389,7 +467,7 @@ void ReferenceLibrary::loadActive()
     else
     {
         const double ratio = reader->sampleRate / rate;   // input samples per output sample
-        outLength = (juce::int64) std::floor ((double) length / ratio);
+        outLength = (juce::int64) std::llround ((double) length / ratio);
         audio->buffer.setSize (2, (int) outLength + kPadSamples, false, true, false);
         audio->buffer.clear();
 
@@ -404,12 +482,18 @@ void ReferenceLibrary::loadActive()
     if (activeId.load() != id || ! juce::approximatelyEqual (hostRate.load(), rate))
         return;   // something changed while we were working; the reload flag is already set
 
+    audio->length = outLength;
+    std::shared_ptr<ReferenceAudio> toFree;
     {
         const juce::SpinLock::ScopedLockType sl (audioLock);
-        std::swap (activeAudio, audio);
+        toFree = std::move (previousAudio);          // an older fade that never finished
+        previousAudio = std::move (activeAudio);     // crossfaded out by the audio thread
+        activeAudio = std::move (audio);
+        switchFadePos = 0;
+        previousFinished.store (previousAudio == nullptr);
         activeLength.store (outLength);
     }
-    audio.reset();   // previous buffer freed on this thread
+    toFree.reset();   // freed on this thread, never on the audio thread
 
     {
         const juce::ScopedLock sl (entriesLock);
@@ -450,9 +534,9 @@ void ReferenceLibrary::analysePending()
             result.lengthSeconds = (double) length / reader->sampleRate;
             result.status = ReferenceEntry::Status::Ready;
         }
-        else result.error = "Tom eller för lång fil";
+        else result.error = "Empty or over 30 min";
     }
-    else result.error = "Kunde inte läsa filen";
+    else result.error = "Can't read file";
 
     {
         const juce::ScopedLock sl (entriesLock);

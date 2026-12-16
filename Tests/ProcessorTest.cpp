@@ -114,7 +114,7 @@ namespace
         return buf;
     }
 
-    bool waitFor (std::function<bool()> cond, int ms = 10000)
+    bool waitFor (std::function<bool()> cond, int ms = 90000)   // generous: sanitizer builds are slow
     {
         for (int t = 0; t < ms; t += 20)
         {
@@ -306,6 +306,10 @@ int main (int argc, char** argv)
         shoot (base + "_overlay.png", false, false);
         shoot (base + "_corridor.png", false, true);
         shoot (base + "_split.png", true, false);
+        setParam (*p3, ParamIDs::bandLow, 1500.0f);
+        setParam (*p3, ParamIDs::bandHigh, 6000.0f);
+        setParam (*p3, ParamIDs::bandOn, 1.0f);
+        shoot (base + "_band.png", false, false);
         p3.reset();
     }
 

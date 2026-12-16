@@ -25,6 +25,11 @@ LuppProcessor::LuppProcessor()
     matchParam   = params.getRawParameterValue (ParamIDs::matchMode);
     targetParam  = params.getRawParameterValue (ParamIDs::target);
     offsetParam  = params.getRawParameterValue (ParamIDs::offset);
+    bandOnParam    = params.getRawParameterValue (ParamIDs::bandOn);
+    bandModeParam  = params.getRawParameterValue (ParamIDs::bandMode);
+    bandLowParam   = params.getRawParameterValue (ParamIDs::bandLow);
+    bandHighParam  = params.getRawParameterValue (ParamIDs::bandHigh);
+    bandSlopeParam = params.getRawParameterValue (ParamIDs::bandSlope);
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout LuppProcessor::createLayout()
@@ -47,6 +52,25 @@ juce::AudioProcessorValueTreeState::ParameterLayout LuppProcessor::createLayout(
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::offset, 1 }, "Reference start",
                                                        NormalisableRange<float> (0.0f, 600.0f, 0.01f), 0.0f,
                                                        AudioParameterFloatAttributes().withLabel ("s")));
+
+    // Band isolation (logarithmic frequency ranges)
+    auto logRange = [] (float start, float end)
+    {
+        return NormalisableRange<float> (start, end,
+            [] (float s, float e, float v) { return s * std::pow (e / s, v); },
+            [] (float s, float e, float v) { return std::log (v / s) / std::log (e / s); },
+            [] (float, float, float v) { return v; });
+    };
+    auto hzAttributes = AudioParameterFloatAttributes()
+        .withLabel ("Hz")
+        .withStringFromValueFunction ([] (float v, int) { return v >= 1000.0f ? String (v / 1000.0f, 2) + " k" : String (juce::roundToInt (v)); })
+        .withValueFromStringFunction ([] (const String& t) { const float v = t.getFloatValue(); return t.containsIgnoreCase ("k") ? v * 1000.0f : v; });
+
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIDs::bandOn, 1 }, "Band", false));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::bandMode, 1 }, "Band mode", StringArray { "Solo", "Mute" }, 0));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::bandLow, 1 }, "Band low", logRange (20.0f, 20000.0f), 250.0f, hzAttributes));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::bandHigh, 1 }, "Band high", logRange (20.0f, 20000.0f), 2500.0f, hzAttributes));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::bandSlope, 1 }, "Band slope", StringArray { "24 dB/oct", "48 dB/oct" }, 1));
     return layout;
 }
 
@@ -60,6 +84,12 @@ void LuppProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     currentSampleRate.store (sampleRate);
     refBuffer.setSize (2, samplesPerBlock, false, true, false);
+    jumpScratch.setSize (2, samplesPerBlock, false, true, false);
+    library.prepareAudio (sampleRate, samplesPerBlock);
+    band.prepare (sampleRate, samplesPerBlock);
+    fadeLength = juce::jmax (16, (int) std::lround (sampleRate * 0.005));   // 5 ms
+    fadeRemaining = 0;
+    wasPlaying = false;
 
     meterMix.prepare (sampleRate, 2);
     meterRef.prepare (sampleRate, 2);
@@ -82,6 +112,16 @@ void LuppProcessor::toggleAB()
     {
         p->beginChangeGesture();
         p->setValueNotifyingHost (p->getValue() > 0.5f ? 0.0f : 1.0f);
+        p->endChangeGesture();
+    }
+}
+
+void LuppProcessor::setParam (const char* id, float plainValue)
+{
+    if (auto* p = params.getParameter (id))
+    {
+        p->beginChangeGesture();
+        p->setValueNotifyingHost (p->convertTo0to1 (plainValue));
         p->endChangeGesture();
     }
 }
@@ -147,16 +187,13 @@ void LuppProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
         meterRef.resetIntegrated();
     }
 
-    // A different reference: its live meter starts over
-    if (const int id = library.getActiveId(); id != lastActiveId)
-    {
-        lastActiveId = id;
-        meterRef.reset();
-        analyser.resetLive (SpectrumAnalyser::B);
-    }
 
     if (refBuffer.getNumSamples() < numSamples)
-        refBuffer.setSize (2, numSamples, false, false, true);   // only if the host lied in prepareToPlay
+    {
+        // Only if the host lied in prepareToPlay
+        refBuffer.setSize (2, numSamples, false, false, true);
+        jumpScratch.setSize (2, numSamples, false, false, true);
+    }
 
     // --- Host transport -------------------------------------------------------
     bool playing = false;
@@ -174,21 +211,59 @@ void LuppProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
     // --- Reference (B) --------------------------------------------------------
     const double sr = getSampleRate();
     const auto refStart = hostSample - (juce::int64) std::llround (offsetParam->load() * sr);
-    bool haveRef = false;
+
+    // Crossfade over 5 ms whenever the reference position jumps, starts or stops,
+    // so loops, locate and play/stop never click.
+    if (playing && ! wasPlaying)            { fadeFromValid = false; fadeRemaining = fadeLength; }
+    else if (! playing && wasPlaying)       { fadeFromValid = true; fadeFromPos = expectedRefStart; fadeRemaining = fadeLength; }
+    else if (playing && refStart != expectedRefStart) { fadeFromValid = true; fadeFromPos = expectedRefStart; fadeRemaining = fadeLength; }
+
+    int playedId = 0;
     if (playing)
-        haveRef = library.readActive (refBuffer, refStart, numSamples);
-    if (! haveRef)
+        playedId = library.readActive (refBuffer, refStart, numSamples);
+    else
         refBuffer.clear (0, numSamples);
+
+    if (fadeRemaining > 0)
+    {
+        if (! (fadeFromValid && library.readAt (jumpScratch, fadeFromPos, numSamples)))
+            jumpScratch.clear (0, numSamples);
+
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            auto* d = refBuffer.getWritePointer (ch);
+            const auto* old = jumpScratch.getReadPointer (ch);
+            for (int i = 0; i < numSamples; ++i)
+            {
+                const float w = juce::jlimit (0.0f, 1.0f, (float) (fadeLength - fadeRemaining + i) / (float) fadeLength);
+                d[i] = d[i] * w + old[i] * (1.0f - w);
+            }
+        }
+        fadeFromPos += numSamples;
+        fadeRemaining = juce::jmax (0, fadeRemaining - numSamples);
+    }
+
+    wasPlaying = playing;
+    expectedRefStart = refStart + numSamples;
     refPositionSeconds.store (std::max<double> (0.0, (double) refStart / sr));
+
+    // A different reference is now playing: its live meter and live spectrum start over
+    if (playedId > 0 && playedId != lastPlayedId)
+    {
+        lastPlayedId = playedId;
+        meterRef.reset();
+        analyser.resetLive (SpectrumAnalyser::B);
+    }
+    const bool refPlaying = playing && playedId > 0;
 
     // --- Metering (before matching gain, so matching never feeds back) --------
     meterMix.process (buffer.getArrayOfReadPointers(), 2, numSamples);
-    if (playing && haveRef)
+    if (refPlaying)
         meterRef.process (refBuffer.getArrayOfReadPointers(), 2, numSamples);
 
     // --- Spectrum (also before matching gain; the display normalises by loudness) --
     analyser.push (SpectrumAnalyser::A, buffer.getReadPointer (0), buffer.getReadPointer (1), numSamples);
-    if (playing && haveRef)
+    if (refPlaying)
         analyser.push (SpectrumAnalyser::B, refBuffer.getReadPointer (0), refBuffer.getReadPointer (1), numSamples);
 
     // --- Loudness matching ----------------------------------------------------
@@ -199,9 +274,8 @@ void LuppProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
     mixGainSmooth.setTargetValue (juce::Decibels::decibelsToGain (mixDb));
     refGainSmooth.setTargetValue (juce::Decibels::decibelsToGain (refDb));
 
-    // --- A/B crossfade + monitor mode ------------------------------------------
+    // --- A/B crossfade ----------------------------------------------------------
     abSmooth.setTargetValue (abParam->load() > 0.5f ? 1.0f : 0.0f);
-    const auto monitor = (MonitorMode) (int) monitorParam->load();
 
     auto* outL = buffer.getWritePointer (0);
     auto* outR = buffer.getWritePointer (1);
@@ -213,21 +287,35 @@ void LuppProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
         const float x  = abSmooth.getNextValue();
         const float ga = std::cos (x * juce::MathConstants<float>::halfPi) * mixGainSmooth.getNextValue();
         const float gb = std::sin (x * juce::MathConstants<float>::halfPi) * refGainSmooth.getNextValue();
+        outL[i] = outL[i] * ga + refL[i] * gb;
+        outR[i] = outR[i] * ga + refR[i] * gb;
+    }
 
-        float l = outL[i] * ga + refL[i] * gb;
-        float r = outR[i] * ga + refR[i] * gb;
+    // --- Band isolation (same for A and B) -----------------------------------------
+    band.setParameters (bandOnParam->load() > 0.5f,
+                        (BandIsolator::Mode) (int) bandModeParam->load(),
+                        bandLowParam->load(), bandHighParam->load(),
+                        (int) bandSlopeParam->load() == 1);
+    band.process (buffer, numSamples);
 
-        switch (monitor)
+    // --- Monitor mode -------------------------------------------------------------
+    const auto monitor = (MonitorMode) (int) monitorParam->load();
+    if (monitor != MonitorMode::Stereo)
+    {
+        for (int i = 0; i < numSamples; ++i)
         {
-            case MonitorMode::Stereo: break;
-            case MonitorMode::Mono:  { const float m = 0.5f * (l + r); l = r = m; break; }
-            case MonitorMode::Left:  r = l; break;
-            case MonitorMode::Right: l = r; break;
-            case MonitorMode::Sides: { const float s = 0.5f * (l - r); l = s; r = s; break; }
+            float l = outL[i], r = outR[i];
+            switch (monitor)
+            {
+                case MonitorMode::Stereo: break;
+                case MonitorMode::Mono:  { const float m = 0.5f * (l + r); l = r = m; break; }
+                case MonitorMode::Left:  r = l; break;
+                case MonitorMode::Right: l = r; break;
+                case MonitorMode::Sides: { const float sd = 0.5f * (l - r); l = sd; r = sd; break; }
+            }
+            outL[i] = l;
+            outR[i] = r;
         }
-
-        outL[i] = l;
-        outR[i] = r;
     }
 }
 

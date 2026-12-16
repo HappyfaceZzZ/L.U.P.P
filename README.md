@@ -29,6 +29,24 @@ Färgerna är linsens färgfel: **cyan = A (mix)**, **magenta = B (referens)**.
 - [x] Level match: alla kurvor visas som om låtarna vore lika starka (via integrated LUFS)
 - [x] Hovra över grafen för att se frekvens, ton, A, B och skillnaden B−A
 
+### Bandisolering
+- [x] **Dra i grafen** för att markera ett band. Det spelas solo direkt
+- [x] **Solo / Mute:** lyssna bara på bandet, eller ta bort det
+- [x] **Dra i kanterna** för att ändra bandet, **dra i mitten** för att flytta det och **scrolla** för att göra det smalare eller bredare
+- [x] **Dubbelklick** lägger ett band på en oktav kring den frekvensen
+- [x] **Alt + dra** lyssnar tillfälligt på ett band som följer musen, och släpp stänger av
+- [x] **Esc** stänger av bandet
+- [x] Brantheten är 24 eller 48 dB/okt (Linkwitz-Riley). I Mute-läge summeras allt utanför bandet platt
+- [x] Bandet gäller A och B lika, så du kan A/B:a inom bandet
+- [x] Etiketten visar **B vs A** inom bandet, alltså hur mycket starkare eller svagare referensen är där (nivåmatchat)
+- [x] Alla bandparametrar går att automatisera
+
+### Klickfritt
+- [x] A/B-växling (30 ms equal-power)
+- [x] Byte av referens under uppspelning: den gamla spelar tills den nya är laddad och tonas sedan ut över 10 ms
+- [x] Hopp i tidslinjen (loop, klick i linjalen) och play/stopp: 5 ms crossfade från den gamla positionen
+- [x] Bandet på/av och byte mellan Solo och Mute
+
 ## Kommande etapper
 
 2. True peak (4x översampling), loudness-historikgraf och en separat differenskurva (referens minus mix)
@@ -62,13 +80,26 @@ Pluginet hamnar i `build/LUPP_artefacts/Release/VST3/L.U.P.P.vst3`. Kopiera det 
 
 ```bat
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DLUPP_BUILD_TESTS=ON
-cmake --build build --target LoudnessTest ProcessorTest
+cmake --build build --target LoudnessTest ProcessorTest RobustnessTest LuppHostTest LUPP_VST3
 build\LoudnessTest.exe
 build\ProcessorTest.exe
+build\RobustnessTest.exe
+build\LuppHostTest_artefacts\Release\LuppHostTest.exe "build\LUPP_artefacts\Release\VST3\L.U.P.P.vst3"
 ```
 
 - `LoudnessTest` kör EBU Tech 3341/3342-fallen (integrated med gating, LRA) i 44,1, 48 och 96 kHz.
+- `RobustnessTest` testar exakt synk (sampel för sampel mot referensfilen), att alla övergångar är klickfria (hopp, play/stopp, referensbyte, A/B, bandet), bandfiltrens dämpning, referenslistans gränsfall (fler än 16 filer, dubbletter, mono, trasiga och saknade filer, tysta filer), byte av samplerate, alla matchningslägen, udda värdar (för stora block, block på 1 sampel, ingen transport, skräp-state) och ett stresstest med flera trådar.
+- `LuppHostTest` laddar den färdiga `.vst3`-filen på samma sätt som en DAW och kontrollerar 5 samplerates × 6 blockstorlekar, slumpade blockstorlekar, 2000 slumpade parameterändringar under uppspelning, parametrarnas text, att state sparas och läses in igen, att offline-rendering är bit-exakt, prepare/release-cykler och 8 instanser samtidigt.
+- Alla tester körs också med AddressSanitizer/UBSan och ThreadSanitizer (minnes-, odefinierat beteende- och trådfel).
 - `ProcessorTest` kör hela processorn utan DAW: laddning och resampling av referenser, matchning, A/B, monitorlägen, offline-bypass, spektrum (rosa brus blir platt med 3 dB/okt tilt och en sinus hamnar på rätt frekvens) och återställning av state. Med en sökväg som argument (`ProcessorTest skärmdump`) renderar den också GUI:t till PNG-filer.
+
+### pluginval
+
+[pluginval](https://github.com/Tracktion/pluginval) är branschens standardverktyg för att stresstesta plugins. Ladda ner Windows-versionen och kör:
+
+```bat
+pluginval.exe --strictness-level 10 --validate "build\LUPP_artefacts\Release\VST3\L.U.P.P.vst3"
+```
 
 ## Struktur
 
@@ -80,6 +111,7 @@ Source/
   dsp/LoudnessMeter.h   EBU R128-mätare (utan JUCE-beroende, real-time-säker)
   dsp/SpectrumCore.h    FFT till logaritmiskt frekvensrutnät, långtidssnitt
   dsp/SpectrumAnalyser.h  live-analys för A/B i egen tråd (lock-free FIFO från ljudtråden)
+  dsp/BandIsolator.h    solo/mute av ett frekvensband (Linkwitz-Riley)
   ui/AnalyserPanel.*    spektrumvyn
   ui/Theme.h            färger, typsnitt, LookAndFeel
 Scripts/                REAPER-script

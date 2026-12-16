@@ -601,6 +601,11 @@ void LuppEditor::resized()
 
 bool LuppEditor::keyPressed (const juce::KeyPress& key)
 {
+    if (key == juce::KeyPress::escapeKey)
+    {
+        analyserPanel.setBandOff();
+        return true;
+    }
     const auto c = juce::CharacterFunctions::toLowerCase (key.getTextCharacter());
     if (c == 'b')
     {

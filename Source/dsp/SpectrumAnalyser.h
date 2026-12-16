@@ -7,6 +7,8 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_core/juce_core.h>
 #include "SpectrumCore.h"
+#include <cstring>
+#include <vector>
 
 namespace lupp
 {
@@ -25,7 +27,7 @@ public:
 
     SpectrumAnalyser() : juce::Thread ("L.U.P.P spectrum")
     {
-        for (auto& f : fifos) f.buffer.setSize (2, kFifoSize);
+        for (auto& f : fifos) for (auto& ch : f.data) ch.assign ((size_t) kFifoSize, 0.0f);
         startThread (juce::Thread::Priority::low);
     }
 
@@ -55,8 +57,12 @@ public:
         auto& f = fifos[(size_t) side];
         int s1, n1, s2, n2;
         f.fifo.prepareToWrite (numSamples, s1, n1, s2, n2);   // drops what does not fit
-        if (n1 > 0) { f.buffer.copyFrom (0, s1, left, n1);       f.buffer.copyFrom (1, s1, right, n1); }
-        if (n2 > 0) { f.buffer.copyFrom (0, s2, left + n1, n2);  f.buffer.copyFrom (1, s2, right + n1, n2); }
+        // Plain memory only: AudioBuffer keeps an internal "is clear" flag that
+        // both threads would touch, which is a data race.
+        if (n1 > 0) { std::memcpy (&f.data[0][(size_t) s1], left, sizeof (float) * (size_t) n1);
+                      std::memcpy (&f.data[1][(size_t) s1], right, sizeof (float) * (size_t) n1); }
+        if (n2 > 0) { std::memcpy (&f.data[0][(size_t) s2], left + n1, sizeof (float) * (size_t) n2);
+                      std::memcpy (&f.data[1][(size_t) s2], right + n1, sizeof (float) * (size_t) n2); }
         f.fifo.finishedWrite (n1 + n2);
     }
 
@@ -73,7 +79,7 @@ private:
     struct SideFifo
     {
         juce::AbstractFifo fifo { kFifoSize };
-        juce::AudioBuffer<float> buffer;
+        std::array<std::vector<float>, 2> data;
     };
 
     struct SideState
@@ -85,7 +91,8 @@ private:
 
     void run() override
     {
-        juce::AudioBuffer<float> scratch (2, 4096);
+        std::array<std::vector<float>, 2> scratch;
+        for (auto& ch : scratch) ch.assign (4096, 0.0f);
 
         while (! threadShouldExit())
         {
@@ -113,13 +120,16 @@ private:
                 while (f.fifo.getNumReady() > 0)
                 {
                     int s1, n1, s2, n2;
-                    f.fifo.prepareToRead (juce::jmin (f.fifo.getNumReady(), scratch.getNumSamples()), s1, n1, s2, n2);
-                    if (n1 > 0) { scratch.copyFrom (0, 0, f.buffer, 0, s1, n1);  scratch.copyFrom (1, 0, f.buffer, 1, s1, n1); }
-                    if (n2 > 0) { scratch.copyFrom (0, n1, f.buffer, 0, s2, n2); scratch.copyFrom (1, n1, f.buffer, 1, s2, n2); }
+                    f.fifo.prepareToRead (juce::jmin (f.fifo.getNumReady(), 4096), s1, n1, s2, n2);
+                    for (int ch = 0; ch < 2; ++ch)
+                    {
+                        if (n1 > 0) std::memcpy (scratch[(size_t) ch].data(), &f.data[(size_t) ch][(size_t) s1], sizeof (float) * (size_t) n1);
+                        if (n2 > 0) std::memcpy (scratch[(size_t) ch].data() + n1, &f.data[(size_t) ch][(size_t) s2], sizeof (float) * (size_t) n2);
+                    }
                     f.fifo.finishedRead (n1 + n2);
 
                     auto& st = sides[(size_t) side];
-                    st.core.process (scratch.getReadPointer (0), scratch.getReadPointer (1), n1 + n2,
+                    st.core.process (scratch[0].data(), scratch[1].data(), n1 + n2,
                                      [&] (const Grid& p, float mean) { onFrame (side, p, mean); });
                 }
             }

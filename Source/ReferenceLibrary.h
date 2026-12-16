@@ -39,6 +39,7 @@ struct ReferenceAudio
 {
     int entryId = 0;
     double sampleRate = 0.0;
+    juce::int64 length = 0;           // valid samples (the buffer has extra zero padding)
     juce::AudioBuffer<float> buffer;
 };
 
@@ -72,11 +73,21 @@ public:
     std::vector<ReferenceEntry> getEntries() const;
     bool isActiveLoaded() const;
 
+    // Allocates the scratch space used for crossfades (call from prepareToPlay)
+    void prepareAudio (double sampleRate, int maxBlockSize);
+
     // --- audio thread ---------------------------------------------------------
-    // Copies reference audio for [startSample, startSample + numSamples) into dest.
-    // Positions outside the file produce silence. Never blocks: if the loader is
-    // swapping buffers right now it returns false and the caller should output silence.
-    bool readActive (juce::AudioBuffer<float>& dest, juce::int64 startSample, int numSamples) const;
+    // Copies reference audio for [startSample, startSample + numSamples) into dest
+    // (positions outside the file are silence). When the reference was just switched,
+    // the previous one is crossfaded out over ~10 ms. Never blocks.
+    // Returns the entry id of the audio that is playing, 0 if none, -1 if the
+    // loader held the lock this block (dest is silent then).
+    int readActive (juce::AudioBuffer<float>& dest, juce::int64 startSample, int numSamples);
+
+    // Plain read of the current reference at any position (no switch crossfade).
+    // Used to continue the old position while crossfading after a transport jump.
+    bool readAt (juce::AudioBuffer<float>& dest, juce::int64 startSample, int numSamples) const;
+
     juce::int64 activeLengthSamples() const { return activeLength.load(); }
 
     // Loudness values the processor uses for matching (NaN when unknown)
@@ -104,7 +115,13 @@ private:
 
     mutable juce::SpinLock audioLock;            // only held for pointer swaps / block copies
     std::shared_ptr<ReferenceAudio> activeAudio;
+    std::shared_ptr<ReferenceAudio> previousAudio;   // being crossfaded out after a switch
     std::atomic<juce::int64> activeLength { 0 };
+    juce::AudioBuffer<float> switchScratch;
+    int switchFadePos = 0, switchFadeLength = 480;
+    std::atomic<bool> previousFinished { false };
+
+    void releaseFinishedPrevious();
 
     std::atomic<float> activeLufs { std::numeric_limits<float>::quiet_NaN() };
     std::atomic<float> quietestLufs { std::numeric_limits<float>::quiet_NaN() };
