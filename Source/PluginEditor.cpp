@@ -664,11 +664,11 @@ void LuppEditor::resized()
     }
     helpOverlay.setBounds (getLocalBounds());
 
-    auto body = r.reduced (16);
+    auto content = r.reduced (16);
 
     // Left column: references
-    auto left = body.removeFromLeft (juce::jlimit (260, 400, getWidth() * 30 / 100));
-    body.removeFromLeft (16);
+    auto left = content.removeFromLeft (juce::jlimit (260, 400, getWidth() * 30 / 100));
+    content.removeFromLeft (16);
 
     auto offsetRow = left.removeFromBottom (30);
     left.removeFromBottom (8);
@@ -683,15 +683,15 @@ void LuppEditor::resized()
     offsetSlider.setBounds (offsetRow);
 
     // Right: A/B switch, analyser, meters
-    abSwitch.setBounds (body.removeFromTop (60));
-    body.removeFromTop (12);
+    abSwitch.setBounds (content.removeFromTop (60));
+    content.removeFromTop (12);
 
-    auto meters = body.removeFromBottom (150);
-    body.removeFromBottom (12);
-    tabs.setBounds (body.removeFromTop (40));
-    body.removeFromTop (8);
+    auto meters = content.removeFromBottom (150);
+    content.removeFromBottom (12);
+    tabs.setBounds (content.removeFromTop (40));
+    content.removeFromTop (8);
     for (int i = 0; i < ViewSettings::kNumPages; ++i)
-        pageFor (i)->setBounds (body);
+        pageFor (i)->setBounds (content);
 
     blindPanel.setBounds (tabs.getBounds().getUnion (meters));
     const int half = (meters.getWidth() - 12) / 2;

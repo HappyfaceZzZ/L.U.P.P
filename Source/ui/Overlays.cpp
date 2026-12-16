@@ -233,10 +233,10 @@ void HelpOverlay::paint (juce::Graphics& g)
         { "Meters: double-click", "Reset loudness" },
     };
 
-    auto column = [&] (juce::Rectangle<float> c, const char* title, const std::vector<std::pair<const char*, const char*>>& items, juce::Colour accent)
+    auto column = [&] (juce::Rectangle<float> c, const char* title, const std::vector<std::pair<const char*, const char*>>& items, juce::Colour titleColour)
     {
         g.setFont (font (12.0f, true));
-        g.setColour (accent);
+        g.setColour (titleColour);
         g.drawText (title, c.removeFromTop (24.0f), juce::Justification::centredLeft);
         for (auto& [k, d] : items)
         {

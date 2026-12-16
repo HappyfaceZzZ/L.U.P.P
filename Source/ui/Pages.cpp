@@ -1401,7 +1401,7 @@ void PlaybackPage::paint (juce::Graphics& g)
     // +-400 ms around each point, so drum hits read as a contour instead of spikes
     if (data.view.showMixOnWaveform && ! loopMode)
     {
-        juce::Path outline;
+        juce::Path envelope;
         juce::Path area;
         bool open = false;
         float lastX = 0.0f;
@@ -1426,8 +1426,8 @@ void PlaybackPage::paint (juce::Graphics& g)
             if (std::isnan (pk)) { flush(); continue; }
             const float x = wave.getX() + (float) px;
             const float v = juce::jmin (1.0f, pk) * half;
-            if (! open) { outline.startNewSubPath (x, mid - v); area.startNewSubPath (x, mid - v); open = true; }
-            else { outline.lineTo (x, mid - v); area.lineTo (x, mid - v); }
+            if (! open) { envelope.startNewSubPath (x, mid - v); area.startNewSubPath (x, mid - v); open = true; }
+            else { envelope.lineTo (x, mid - v); area.lineTo (x, mid - v); }
             lower.push_back ({ x, mid + v });
             lastX = x;
         }
@@ -1436,8 +1436,8 @@ void PlaybackPage::paint (juce::Graphics& g)
         g.setColour (mix.withAlpha (0.10f));
         g.fillPath (area);
         g.setColour (mix.withAlpha (0.95f));
-        g.strokePath (outline, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved));
-        juce::Path mirrored (outline);
+        g.strokePath (envelope, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved));
+        juce::Path mirrored (envelope);
         mirrored.applyTransform (juce::AffineTransform::verticalFlip (mid * 2.0f));
         g.strokePath (mirrored, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved));
     }
