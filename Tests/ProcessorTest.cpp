@@ -39,8 +39,10 @@ namespace
     {
         f.deleteFile();
         juce::WavAudioFormat wav;
-        auto stream = f.createOutputStream();
-        std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (stream.release(), rate, 2, 24, {}, 0));
+        std::unique_ptr<juce::OutputStream> stream = f.createOutputStream();
+        auto w = wav.createWriterFor (stream, juce::AudioFormatWriterOptions{}.withSampleRate (rate)
+                                                                         .withNumChannels (2)
+                                                                         .withBitsPerSample (24));
         juce::AudioBuffer<float> b (2, (int) (rate * seconds));
         const double amp = std::pow (10.0, dbfs / 20.0);
         for (int i = 0; i < b.getNumSamples(); ++i)
@@ -73,8 +75,10 @@ namespace
     {
         f.deleteFile();
         juce::WavAudioFormat wav;
-        auto stream = f.createOutputStream();
-        std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (stream.release(), rate, 2, 24, {}, 0));
+        std::unique_ptr<juce::OutputStream> stream = f.createOutputStream();
+        auto w = wav.createWriterFor (stream, juce::AudioFormatWriterOptions{}.withSampleRate (rate)
+                                                                         .withNumChannels (2)
+                                                                         .withBitsPerSample (24));
         juce::AudioBuffer<float> b (2, (int) (rate * seconds));
         // mid + width * side, with a slow level movement so dynamics graphs have something to show
         Pink m, sd; m.rng.setSeed (seed); sd.rng.setSeed (seed + 1);

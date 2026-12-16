@@ -57,8 +57,10 @@ namespace
         auto f = tmpDir.getChildFile (name);
         f.deleteFile();
         juce::WavAudioFormat wav;
-        auto stream = f.createOutputStream();
-        std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (stream.release(), rate, (unsigned) channels, 32, {}, 0));
+        std::unique_ptr<juce::OutputStream> stream = f.createOutputStream();
+        auto w = wav.createWriterFor (stream, juce::AudioFormatWriterOptions{}.withSampleRate (rate)
+                                                                         .withNumChannels (channels)
+                                                                         .withBitsPerSample (32));
         juce::AudioBuffer<float> b (channels, numSamples);
         for (int ch = 0; ch < channels; ++ch)
             for (int i = 0; i < numSamples; ++i)
