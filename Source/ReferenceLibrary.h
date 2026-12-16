@@ -26,7 +26,12 @@ struct ReferenceEntry
     double lengthSeconds = 0.0;
     juce::int64 fileModTime = 0;      // used to trust cached analysis on project reload
 
+    std::vector<float> spectrumDb;    // long-term average spectrum on SpectrumCore's grid (empty until analysed)
+    bool visible = false;             // drawn as its own curve in the analyser (the active one always is)
+    bool inCorridor = true;           // part of the "genre corridor" average
+
     bool hasLoudness() const { return status == Status::Ready && ! std::isnan (integratedLufs); }
+    bool hasSpectrum() const { return status == Status::Ready && ! spectrumDb.empty(); }
 };
 
 // Decoded audio of the active reference, resampled to the host rate, always stereo.
@@ -44,6 +49,7 @@ class ReferenceLibrary : public juce::ChangeBroadcaster,
 {
 public:
     static constexpr int kMaxReferences = 16;
+    static constexpr int kMaxExtraVisible = 3;   // + the active reference = 4 curves
 
     explicit ReferenceLibrary (juce::AudioFormatManager& formats);
     ~ReferenceLibrary() override;
@@ -59,6 +65,8 @@ public:
     void clear();
 
     void setActive (int id);
+    bool setVisible (int id, bool shouldBeVisible);   // false if the limit is reached
+    void setInCorridor (int id, bool inCorridor);
     int getActiveId() const { return activeId.load(); }
 
     std::vector<ReferenceEntry> getEntries() const;

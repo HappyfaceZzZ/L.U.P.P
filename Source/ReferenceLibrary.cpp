@@ -1,5 +1,6 @@
 #include "ReferenceLibrary.h"
 #include "dsp/LoudnessMeter.h"
+#include "dsp/SpectrumCore.h"
 
 namespace lupp
 {
@@ -123,7 +124,8 @@ void ReferenceLibrary::restoreEntry (const ReferenceEntry& cached)
         }
         else if (e.fileModTime != 0
                  && e.fileModTime == e.file.getLastModificationTime().toMilliseconds()
-                 && ! std::isnan (e.integratedLufs))
+                 && ! std::isnan (e.integratedLufs)
+                 && (int) e.spectrumDb.size() == SpectrumCore::kGridSize)
         {
             e.status = ReferenceEntry::Status::Ready;   // cached analysis is still valid
         }
@@ -208,6 +210,35 @@ void ReferenceLibrary::setActive (int id)
 
     reloadRequested.store (true);
     notify();
+    sendChangeMessage();
+}
+
+bool ReferenceLibrary::setVisible (int id, bool shouldBeVisible)
+{
+    {
+        const juce::ScopedLock sl (entriesLock);
+        if (shouldBeVisible)
+        {
+            const int active = activeId.load();
+            const auto shown = std::count_if (entries.begin(), entries.end(),
+                                              [&] (const ReferenceEntry& e) { return e.visible && e.id != active && e.id != id; });
+            if (id != active && shown >= kMaxExtraVisible)
+                return false;
+        }
+        for (auto& e : entries)
+            if (e.id == id) e.visible = shouldBeVisible;
+    }
+    sendChangeMessage();
+    return true;
+}
+
+void ReferenceLibrary::setInCorridor (int id, bool inCorridor)
+{
+    {
+        const juce::ScopedLock sl (entriesLock);
+        for (auto& e : entries)
+            if (e.id == id) e.inCorridor = inCorridor;
+    }
     sendChangeMessage();
 }
 
@@ -337,6 +368,7 @@ void ReferenceLibrary::loadActive()
                 e.loudnessRange = result.loudnessRange;
                 e.samplePeakDb = result.samplePeakDb;
                 e.lengthSeconds = result.lengthSeconds;
+                e.spectrumDb = result.spectrumDb;
                 e.status = ReferenceEntry::Status::Ready;
             }
         updateDerivedLoudness();
@@ -433,6 +465,7 @@ void ReferenceLibrary::analysePending()
                 e.loudnessRange = result.loudnessRange;
                 e.samplePeakDb = result.samplePeakDb;
                 e.lengthSeconds = result.lengthSeconds;
+                e.spectrumDb = result.spectrumDb;
             }
         updateDerivedLoudness();
     }
@@ -444,6 +477,10 @@ void ReferenceLibrary::analyse (const juce::AudioBuffer<float>& audio, double ra
     LoudnessMeter meter;
     meter.prepare (rate, 2);
 
+    SpectrumCore spectrum;
+    spectrum.prepare (rate);
+    SpectrumAverage average;
+
     const int total = audio.getNumSamples() - kPadSamples;
     constexpr int chunk = 4096;
     for (int pos = 0; pos < total; pos += chunk)
@@ -451,6 +488,14 @@ void ReferenceLibrary::analyse (const juce::AudioBuffer<float>& audio, double ra
         const int n = std::min (chunk, total - pos);
         const float* ch[] = { audio.getReadPointer (0, pos), audio.getReadPointer (1, pos) };
         meter.process (ch, 2, n);
+        spectrum.process (ch[0], ch[1], n, [&] (const SpectrumCore::Grid& p, float mean) { average.add (p, mean); });
+    }
+
+    if (! average.isEmpty())
+    {
+        SpectrumCore::Grid db;
+        average.toDb (db);
+        into.spectrumDb.assign (db.begin(), db.end());
     }
 
     const float lufs = meter.integrated();

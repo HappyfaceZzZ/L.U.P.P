@@ -73,6 +73,7 @@ void LuppProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     refGainSmooth.setCurrentAndTargetValue (1.0f);
 
     library.setHostSampleRate (sampleRate);
+    analyser.setSampleRate (sampleRate);
 }
 
 void LuppProcessor::toggleAB()
@@ -151,6 +152,7 @@ void LuppProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
     {
         lastActiveId = id;
         meterRef.reset();
+        analyser.resetLive (SpectrumAnalyser::B);
     }
 
     if (refBuffer.getNumSamples() < numSamples)
@@ -183,6 +185,11 @@ void LuppProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
     meterMix.process (buffer.getArrayOfReadPointers(), 2, numSamples);
     if (playing && haveRef)
         meterRef.process (refBuffer.getArrayOfReadPointers(), 2, numSamples);
+
+    // --- Spectrum (also before matching gain; the display normalises by loudness) --
+    analyser.push (SpectrumAnalyser::A, buffer.getReadPointer (0), buffer.getReadPointer (1), numSamples);
+    if (playing && haveRef)
+        analyser.push (SpectrumAnalyser::B, refBuffer.getReadPointer (0), refBuffer.getReadPointer (1), numSamples);
 
     // --- Loudness matching ----------------------------------------------------
     float mixDb, refDb;
@@ -245,6 +252,10 @@ void LuppProcessor::getStateInformation (juce::MemoryBlock& destData)
         t.setProperty ("peak", (double) e.samplePeakDb, nullptr);
         t.setProperty ("length", e.lengthSeconds, nullptr);
         t.setProperty ("modTime", e.fileModTime, nullptr);
+        t.setProperty ("visible", e.visible, nullptr);
+        t.setProperty ("corridor", e.inCorridor, nullptr);
+        if (! e.spectrumDb.empty())
+            t.setProperty ("spectrum", juce::MemoryBlock (e.spectrumDb.data(), e.spectrumDb.size() * sizeof (float)).toBase64Encoding(), nullptr);
         refs.appendChild (t, nullptr);
         if (e.id == library.getActiveId())
             activeIndex = (int) i;
@@ -283,6 +294,15 @@ void LuppProcessor::setStateInformation (const void* data, int sizeInBytes)
         e.samplePeakDb = (float) (double) t.getProperty ("peak", -100.0);
         e.lengthSeconds = t.getProperty ("length", 0.0);
         e.fileModTime = (juce::int64) t.getProperty ("modTime", 0);
+        e.visible = t.getProperty ("visible", false);
+        e.inCorridor = t.getProperty ("corridor", true);
+        juce::MemoryBlock spec;
+        if (spec.fromBase64Encoding (t.getProperty ("spectrum").toString())
+            && spec.getSize() == sizeof (float) * (size_t) SpectrumCore::kGridSize)
+        {
+            e.spectrumDb.resize ((size_t) SpectrumCore::kGridSize);
+            std::memcpy (e.spectrumDb.data(), spec.getData(), spec.getSize());
+        }
         library.restoreEntry (e);
     }
 

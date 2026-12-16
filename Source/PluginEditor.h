@@ -3,6 +3,8 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "PluginProcessor.h"
 #include "ui/Theme.h"
+#include "ui/AnalyserPanel.h"
+#include <map>
 
 namespace lupp
 {
@@ -42,7 +44,8 @@ private:
 };
 
 // Reference track list: click to select, drag to reorder, x to remove
-class ReferenceList : public juce::Component
+class ReferenceList : public juce::Component,
+                      public juce::TooltipClient
 {
 public:
     explicit ReferenceList (ReferenceLibrary& lib) : library (lib) {}
@@ -55,16 +58,21 @@ public:
     void mouseUp (const juce::MouseEvent&) override  { dragId = 0; }
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override { hoverRow = -1; repaint(); }
+    juce::String getTooltip() override;
 
 private:
     static constexpr int kHeader = 30, kRow = 38;
     int rowAt (int y) const;
     juce::Rectangle<int> rowBounds (int row) const;
     juce::Rectangle<int> removeBounds (int row) const;
+    juce::Rectangle<int> visibleBounds (int row) const;
+    juce::Rectangle<int> corridorBounds (int row) const;
 
     ReferenceLibrary& library;
     std::vector<ReferenceEntry> entries;
+    std::map<int, juce::Colour> colours;
     int activeId = 0, hoverRow = -1, dragId = 0;
+    juce::Point<int> lastMouse;
     bool dropHighlight = false;
 };
 
@@ -98,6 +106,7 @@ private:
     ABSwitch abSwitch;
     MeterPanel mixPanel, refPanel;
     ReferenceList refList;
+    AnalyserPanel analyserPanel;
 
     juce::TextButton addButton { "Add..." };
     juce::TextButton resetButton { "Reset meters" };

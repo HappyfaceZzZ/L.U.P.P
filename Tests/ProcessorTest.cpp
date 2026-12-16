@@ -5,6 +5,7 @@
 
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "ui/AnalyserPanel.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <cstdio>
 
@@ -46,6 +47,40 @@ namespace
             const float v = (float) (amp * std::sin (2.0 * juce::MathConstants<double>::pi * freq * i / rate));
             b.setSample (0, i, v);
             b.setSample (1, i, v);
+        }
+        w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+    }
+
+    // Pink noise (Paul Kellet), optional one-pole low-pass (lpHz > 0) and level in dBFS RMS
+    struct Pink
+    {
+        juce::Random rng { 1234 };
+        float b0 = 0, b1 = 0, b2 = 0, lp = 0;
+        float next (float lpCoeff)
+        {
+            const float w = rng.nextFloat() * 2.0f - 1.0f;
+            b0 = 0.99765f * b0 + w * 0.0990460f;
+            b1 = 0.96300f * b1 + w * 0.2965164f;
+            b2 = 0.57000f * b2 + w * 1.0526913f;
+            const float p = (b0 + b1 + b2 + w * 0.1848f) * 0.11f;
+            lp = lpCoeff > 0.0f ? lp + lpCoeff * (p - lp) : p;
+            return lp;
+        }
+    };
+
+    void writePinkWav (const juce::File& f, double rate, double seconds, float lpHz, float gain, int seed)
+    {
+        f.deleteFile();
+        juce::WavAudioFormat wav;
+        auto stream = f.createOutputStream();
+        std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (stream.release(), rate, 2, 24, {}, 0));
+        juce::AudioBuffer<float> b (2, (int) (rate * seconds));
+        Pink l, r; l.rng.setSeed (seed); r.rng.setSeed (seed + 1);
+        const float c = lpHz > 0 ? 1.0f - std::exp (-2.0f * juce::MathConstants<float>::pi * lpHz / (float) rate) : 0.0f;
+        for (int i = 0; i < b.getNumSamples(); ++i)
+        {
+            b.setSample (0, i, gain * l.next (c));
+            b.setSample (1, i, gain * r.next (c));
         }
         w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
     }
@@ -159,6 +194,53 @@ int main (int argc, char** argv)
     expect ("offline render = dry mix (RMS dB)", rmsDb (outOffline), -23.0 - 3.01, 0.2);
     proc->setNonRealtime (false);
 
+    // --- Spectrum ----------------------------------------------------------------
+    {
+        // Pink noise is flat once tilted by +3 dB/oct (equal power per octave)
+        SpectrumCore core; core.prepare (48000.0);
+        SpectrumAverage avg;
+        Pink pl, pr; pr.rng.setSeed (99);
+        std::vector<float> l (4096), r (4096);
+        for (int blk = 0; blk < 48000 * 40 / 4096; ++blk)
+        {
+            for (int i = 0; i < 4096; ++i) { l[(size_t) i] = pl.next (0.0f); r[(size_t) i] = pr.next (0.0f); }
+            core.process (l.data(), r.data(), 4096, [&] (const SpectrumCore::Grid& p, float m) { avg.add (p, m); });
+        }
+        SpectrumCore::Grid db; avg.toDb (db);
+        float lo = 1e9f, hi = -1e9f;
+        for (int i = 0; i < SpectrumCore::kGridSize; ++i)
+        {
+            const float f = SpectrumCore::gridFrequency (i);
+            if (f < 50.0f || f > 15000.0f) continue;
+            const float v = db[(size_t) i] + 3.0f * std::log2 (f / 1000.0f);
+            lo = std::min (lo, v); hi = std::max (hi, v);
+        }
+        expect ("pink noise flat with 3 dB/oct tilt (spread dB)", hi - lo, 0.0, 3.0);
+
+        // A 1 kHz sine peaks at the 1 kHz grid point
+        SpectrumCore core2; core2.prepare (44100.0);
+        SpectrumCore::Grid last {};
+        std::vector<float> s1 (4096);
+        double phase = 0;
+        for (int blk = 0; blk < 20; ++blk)
+        {
+            for (auto& v : s1) { v = (float) std::sin (phase); phase += 2.0 * juce::MathConstants<double>::pi * 1000.0 / 44100.0; }
+            core2.process (s1.data(), s1.data(), 4096, [&] (const SpectrumCore::Grid& p, float) { last = p; });
+        }
+        const auto peak = std::max_element (last.begin(), last.end()) - last.begin();
+        expect ("sine 1 kHz peak position (Hz)", SpectrumCore::gridFrequency ((int) peak), 1000.0, 25.0);
+    }
+
+    {
+        const auto entries = proc->library.getEntries();
+        expect ("reference has a long-term spectrum", entries.empty() ? 0 : (double) entries[0].spectrumDb.size(), SpectrumCore::kGridSize, 0);
+        SpectrumAnalyser::Snapshot snap;
+        juce::Thread::sleep (200);
+        proc->analyser.getSnapshot (snap);
+        expect ("live analyser has A and B", (snap.hasLiveA && snap.hasLiveB) ? 1 : 0, 1, 0);
+        expect ("mix average builds up", snap.hasAverageA ? 1 : 0, 1, 0);
+    }
+
     // State save / restore
     juce::MemoryBlock state;
     proc->getStateInformation (state);
@@ -167,25 +249,64 @@ int main (int argc, char** argv)
     const auto restored = proc2->library.getEntries();
     expect ("restored reference count", (double) restored.size(), 1, 0);
     expect ("restored loudness from cache", restored.empty() ? 0.0 : restored[0].integratedLufs, -10.0, 0.15);
+    expect ("restored spectrum from cache", restored.empty() ? 0 : (double) restored[0].spectrumDb.size(), SpectrumCore::kGridSize, 0);
     expect ("restored match mode", proc2->params.getRawParameterValue (ParamIDs::matchMode)->load(), (float) MatchMode::Target, 0);
 
-    // Editor screenshot
+    // Editor screenshots: three noise references with different tone, a noise "mix"
     if (argc > 1)
     {
-        setParam (*proc, ParamIDs::matchMode, (float) MatchMode::RefToMix);
-        setParam (*proc, ParamIDs::ab, 1.0f);
-        run (*proc, ph, 4.0, -23.0);
+        auto p3 = std::make_unique<LuppProcessor>();
+        FakePlayHead ph3;
+        p3->setPlayHead (&ph3);
+        p3->setRateAndBufferSizeDetails (48000.0, 512);
+        p3->prepareToPlay (48000.0, 512);
 
-        std::unique_ptr<juce::AudioProcessorEditor> editor (proc->createEditor());
-        editor->resized();
-        auto img = editor->createComponentSnapshot (editor->getLocalBounds(), true, 1.0f);
-        const juce::File out { juce::String (argv[1]) };
-        out.deleteFile();
-        juce::PNGImageFormat png;
-        if (auto os = out.createOutputStream())
-            png.writeImageToStream (img, *os);
-        std::printf ("wrote %s\n", argv[1]);
-        editor.reset();
+        const juce::File refs[] = { tmp.getChildFile ("Bright Master.wav"), tmp.getChildFile ("Warm Master.wav"), tmp.getChildFile ("Dark Master.wav") };
+        writePinkWav (refs[0], 44100.0, 20.0, 0.0f, 1.6f, 10);
+        writePinkWav (refs[1], 44100.0, 20.0, 9000.0f, 1.8f, 20);
+        writePinkWav (refs[2], 44100.0, 20.0, 3500.0f, 2.2f, 30);
+        p3->library.addFiles ({ refs[0].getFullPathName(), refs[1].getFullPathName(), refs[2].getFullPathName() });
+        waitFor ([&] { auto e = p3->library.getEntries(); return e.size() == 3 && std::all_of (e.begin(), e.end(), [] (auto& x) { return x.hasSpectrum(); })
+                                                         && p3->library.isActiveLoaded(); }, 30000);
+        const auto e3 = p3->library.getEntries();
+        p3->library.setVisible (e3[1].id, true);
+        p3->library.setVisible (e3[2].id, true);
+
+        // mix: pink noise with a soft top end, run for a while
+        Pink ml, mr; mr.rng.setSeed (77);
+        const float c = 1.0f - std::exp (-2.0f * juce::MathConstants<float>::pi * 6000.0f / 48000.0f);
+        juce::AudioBuffer<float> buf (2, 512);
+        juce::MidiBuffer midi;
+        setParam (*p3, ParamIDs::ab, 1.0f);
+        for (int b = 0; b < 48000 * 12 / 512; ++b)
+        {
+            for (int i = 0; i < 512; ++i) { buf.setSample (0, i, 1.4f * ml.next (c)); buf.setSample (1, i, 1.4f * mr.next (c)); }
+            p3->processBlock (buf, midi);
+            ph3.time += 512;
+        }
+        juce::Thread::sleep (300);
+
+        auto shoot = [&] (const juce::String& path, bool split, bool corridor)
+        {
+            ViewSettings v = ViewSettings::load (p3->params.state);
+            v.split = split; v.corridor = corridor;
+            v.save (p3->params.state);
+            std::unique_ptr<juce::AudioProcessorEditor> editor (p3->createEditor());
+            editor->resized();
+            auto img = editor->createComponentSnapshot (editor->getLocalBounds(), true, 1.0f);
+            const juce::File out { path };
+            out.deleteFile();
+            juce::PNGImageFormat png;
+            if (auto os = out.createOutputStream())
+                png.writeImageToStream (img, *os);
+            std::printf ("wrote %s\n", path.toRawUTF8());
+        };
+
+        const juce::String base (argv[1]);
+        shoot (base + "_overlay.png", false, false);
+        shoot (base + "_corridor.png", false, true);
+        shoot (base + "_split.png", true, false);
+        p3.reset();
     }
 
     proc2.reset();

@@ -4,6 +4,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include "ReferenceLibrary.h"
 #include "dsp/LoudnessMeter.h"
+#include "dsp/SpectrumAnalyser.h"
 
 namespace lupp
 {
@@ -58,7 +59,9 @@ public:
     LoudnessMeter meterMix;   // A, measured before any matching gain
     LoudnessMeter meterRef;   // B, measured before any matching gain
 
-    void resetMeters()  { resetRequested.store (true); }
+    SpectrumAnalyser analyser;
+
+    void resetMeters()  { resetRequested.store (true); analyser.resetAverage(); }
     void toggleAB();
 
     std::atomic<float> appliedMixGainDb { 0.0f }, appliedRefGainDb { 0.0f };

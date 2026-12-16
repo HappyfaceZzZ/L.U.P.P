@@ -41,7 +41,8 @@ juce_add_plugin(LUPP
 target_sources(LUPP PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
-    Source/ReferenceLibrary.cpp)
+    Source/ReferenceLibrary.cpp
+    Source/ui/AnalyserPanel.cpp)
 
 target_include_directories(LUPP PRIVATE Source)
 

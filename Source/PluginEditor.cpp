@@ -99,84 +99,81 @@ void MeterPanel::paint (juce::Graphics& g)
     g.setColour (active ? c.withAlpha (0.9f) : outline);
     g.drawRoundedRectangle (r, 10.0f, active ? 2.0f : 1.0f);
 
-    auto area = r.reduced (18.0f, 14.0f);
+    auto area = r.reduced (16.0f, 10.0f);
 
-    // Header
-    auto header = area.removeFromTop (24.0f);
+    // Header: name, track (B), match gain
+    auto header = area.removeFromTop (22.0f);
     g.setColour (c);
-    g.fillEllipse (header.getX(), header.getCentreY() - 5.0f, 10.0f, 10.0f);
-    g.setFont (font (14.0f, true));
+    g.fillEllipse (header.getX(), header.getCentreY() - 4.5f, 9.0f, 9.0f);
+    g.setFont (font (13.0f, true));
     g.setColour (text);
-    g.drawText (isRef ? "B  REFERENCE" : "A  MIX", header.withTrimmedLeft (18.0f), juce::Justification::centredLeft);
+    const juce::String title = isRef ? "B  REFERENCE" : "A  MIX";
+    g.drawText (title, header.withTrimmedLeft (16.0f), juce::Justification::centredLeft);
 
     const bool gainActive = std::abs (gainDb) >= 0.05f;
-    g.setFont (mono (12.0f, true));
+    g.setFont (mono (11.5f, true));
     g.setColour (gainActive ? c : textFaint);
     g.drawText ("MATCH " + formatDb (gainDb), header, juce::Justification::centredRight);
 
-    // Track line (reference only)
     if (isRef)
     {
-        auto line = area.removeFromTop (20.0f);
-        g.setFont (font (12.5f));
+        auto line = header.withTrimmedLeft (130.0f).withTrimmedRight (110.0f);
+        g.setFont (font (12.0f));
         g.setColour (textDim);
-        const auto fileLoudness = std::isnan (trackLufs) ? juce::String() : "   file " + formatLufs (trackLufs) + " LUFS";
-        g.drawText ((trackName.isEmpty() ? juce::String ("No reference selected") : trackName) + fileLoudness,
-                    line, juce::Justification::centredLeft, true);
-    }
-    else
-    {
-        area.removeFromTop (20.0f);
+        const auto fileLoudness = std::isnan (trackLufs) ? juce::String() : "  (" + formatLufs (trackLufs) + " LUFS)";
+        g.drawText (trackName + fileLoudness, line, juce::Justification::centredLeft, true);
     }
 
-    // Big integrated number
     area.removeFromTop (6.0f);
-    auto big = area.removeFromTop (juce::jlimit (44.0f, 80.0f, area.getHeight() * 0.28f));
+    auto stats = area.removeFromBottom (34.0f);
+
+    // Left: integrated
+    auto left = area.removeFromLeft (area.getWidth() * 0.38f);
     if (inactiveMessage.isNotEmpty())
     {
-        g.setFont (font (15.0f));
+        g.setFont (font (13.0f));
         g.setColour (textDim);
-        g.drawFittedText (inactiveMessage, big.toNearestInt(), juce::Justification::centredLeft, 2);
+        g.drawFittedText (inactiveMessage, left.toNearestInt(), juce::Justification::centredLeft, 3);
     }
     else
     {
-        const float integrated = meter.integrated();
-        g.setFont (mono (big.getHeight() * 0.78f, true));
+        g.setFont (mono (juce::jmin (40.0f, left.getHeight() * 0.62f), true));
         g.setColour (text);
-        g.drawText (formatLufs (integrated), big, juce::Justification::centredLeft);
-        g.setFont (font (12.0f, true));
+        g.drawText (formatLufs (meter.integrated()), left.withTrimmedBottom (14.0f), juce::Justification::centredLeft);
+        g.setFont (font (10.5f, true));
         g.setColour (textDim);
-        g.drawText ("LUFS INTEGRATED", big.removeFromBottom (16.0f), juce::Justification::centredRight);
+        g.drawText ("LUFS INTEGRATED", left.removeFromBottom (14.0f), juce::Justification::centredLeft);
     }
 
-    area.removeFromTop (10.0f);
-    drawBar (g, area.removeFromTop (30.0f), "Momentary", meter.momentary(), meter.maxMomentaryValue(), c);
-    area.removeFromTop (8.0f);
-    drawBar (g, area.removeFromTop (30.0f), "Short-term", meter.shortTerm(), meter.maxShortTermValue(), c);
-    area.removeFromTop (12.0f);
+    // Right: momentary + short-term bars
+    area.removeFromLeft (12.0f);
+    const float barH = 28.0f;
+    const float gap = juce::jmax (4.0f, (area.getHeight() - 2.0f * barH) / 3.0f);
+    area.removeFromTop (gap);
+    drawBar (g, area.removeFromTop (barH), "Momentary", meter.momentary(), meter.maxMomentaryValue(), c);
+    area.removeFromTop (gap);
+    drawBar (g, area.removeFromTop (barH), "Short-term", meter.shortTerm(), meter.maxShortTermValue(), c);
 
-    // Stats grid
+    // Bottom: stats in one row
     const float integrated = meter.integrated();
     const float peak = meter.samplePeakDb();
     const juce::String values[] = {
         juce::String (meter.loudnessRange(), 1) + " LU",
         peak > -99.0f ? juce::String (peak, 1) + " dBFS" : juce::String ("--"),
         (peak > -99.0f && integrated > -69.9f) ? juce::String (peak - integrated, 1) + " dB" : juce::String ("--"),
-        formatLufs (meter.maxShortTermValue()) + " LUFS"
+        formatLufs (meter.maxShortTermValue())
     };
-    const char* labels[] = { "Loudness range", "Peak", "PLR", "Max short-term" };
-
-    const float cellW = area.getWidth() / 2.0f;
-    const float cellH = juce::jmin (44.0f, area.getHeight() / 2.0f);
+    const char* labels[] = { "LRA", "PEAK", "PLR", "MAX S" };
+    const float cellW = stats.getWidth() / 4.0f;
     for (int i = 0; i < 4; ++i)
     {
-        juce::Rectangle<float> cell (area.getX() + cellW * (float) (i % 2), area.getY() + cellH * (float) (i / 2), cellW, cellH);
-        g.setFont (font (11.5f));
+        auto cell = stats.withX (stats.getX() + cellW * (float) i).withWidth (cellW);
+        g.setFont (font (10.0f, true));
         g.setColour (textDim);
-        g.drawText (labels[i], cell.removeFromTop (16.0f), juce::Justification::centredLeft);
-        g.setFont (mono (15.0f, true));
+        g.drawText (labels[i], cell.removeFromTop (14.0f), juce::Justification::centredLeft);
+        g.setFont (mono (13.0f, true));
         g.setColour (text);
-        g.drawText (values[i], cell.removeFromTop (20.0f), juce::Justification::centredLeft);
+        g.drawText (values[i], cell, juce::Justification::centredLeft);
     }
 }
 
@@ -188,7 +185,30 @@ void ReferenceList::refresh()
 {
     entries = library.getEntries();
     activeId = library.getActiveId();
+    colours = assignCurveColours (entries, activeId);
     repaint();
+}
+
+juce::Rectangle<int> ReferenceList::visibleBounds (int row) const
+{
+    return rowBounds (row).withTrimmedRight (30 + 64 + 24).removeFromRight (22).reduced (3, 11);
+}
+
+juce::Rectangle<int> ReferenceList::corridorBounds (int row) const
+{
+    return rowBounds (row).withTrimmedRight (30 + 64).removeFromRight (22).reduced (3, 11);
+}
+
+juce::String ReferenceList::getTooltip()
+{
+    const int row = rowAt (lastMouse.y);
+    if (row < 0) return {};
+    if (visibleBounds (row).expanded (2).contains (lastMouse))
+        return entries[(size_t) row].id == activeId ? "The selected reference is always shown"
+                                                    : "Show this reference as its own curve (up to 4 at once)";
+    if (corridorBounds (row).expanded (2).contains (lastMouse))
+        return "Include in the corridor (average of several references)";
+    return {};
 }
 
 juce::Rectangle<int> ReferenceList::rowBounds (int row) const
@@ -276,6 +296,7 @@ void ReferenceList::paint (juce::Graphics& g)
         }
         row.removeFromRight (28);
 
+
         juce::String right;
         juce::Colour rightColour = textDim;
         switch (e.status)
@@ -290,6 +311,37 @@ void ReferenceList::paint (juce::Graphics& g)
         const int rightW = e.status == ReferenceEntry::Status::Error ? 110 : 64;
         g.drawText (right, row.removeFromRight (rightW), juce::Justification::centredRight, true);
 
+        if (e.status != ReferenceEntry::Status::Error)
+        {
+            // visibility dot + corridor toggle (drawn at their own bounds)
+            {
+                auto vb = visibleBounds (i).toFloat();
+                const auto d = juce::jmin (vb.getWidth(), vb.getHeight());
+                auto dot = vb.withSizeKeepingCentre (d, d);
+                if (colours.count (e.id))
+                {
+                    g.setColour (colours.at (e.id));
+                    g.fillEllipse (dot);
+                }
+                else
+                {
+                    g.setColour (textFaint);
+                    g.drawEllipse (dot.reduced (0.75f), 1.5f);
+                }
+
+                auto cb = corridorBounds (i).toFloat();
+                g.setColour (e.inCorridor ? textDim : textFaint.withAlpha (0.6f));
+                g.setFont (font (10.0f, true));
+                if (e.inCorridor)
+                    g.fillRoundedRectangle (cb.withSizeKeepingCentre (d + 4.0f, d), 3.0f);
+                else
+                    g.drawRoundedRectangle (cb.withSizeKeepingCentre (d + 4.0f, d), 3.0f, 1.0f);
+                g.setColour (e.inCorridor ? panel : textFaint);
+                g.drawText ("C", cb, juce::Justification::centred);
+            }
+            row.removeFromRight (48);
+        }
+
         g.setFont (font (13.5f, isActive));
         g.setColour (isActive ? text : text.withAlpha (0.82f));
         g.drawText (e.name, row.withTrimmedRight (8), juce::Justification::centredLeft, true);
@@ -298,6 +350,7 @@ void ReferenceList::paint (juce::Graphics& g)
 
 void ReferenceList::mouseMove (const juce::MouseEvent& e)
 {
+    lastMouse = e.getPosition();
     const int row = rowAt (e.y);
     if (row != hoverRow) { hoverRow = row; repaint(); }
 }
@@ -311,6 +364,17 @@ void ReferenceList::mouseDown (const juce::MouseEvent& e)
     if (removeBounds (row).contains (e.getPosition()))
     {
         library.removeEntry (id);
+        return;
+    }
+    if (visibleBounds (row).expanded (3).contains (e.getPosition()))
+    {
+        if (id != activeId)
+            library.setVisible (id, ! entries[(size_t) row].visible);
+        return;
+    }
+    if (corridorBounds (row).expanded (3).contains (e.getPosition()))
+    {
+        library.setInCorridor (id, ! entries[(size_t) row].inCorridor);
         return;
     }
     library.setActive (id);
@@ -341,7 +405,8 @@ LuppEditor::LuppEditor (LuppProcessor& p)
       proc (p),
       mixPanel (p.meterMix, false),
       refPanel (p.meterRef, true),
-      refList (p.library)
+      refList (p.library),
+      analyserPanel (p)
 {
     setLookAndFeel (&lnf);
 
@@ -351,6 +416,7 @@ LuppEditor::LuppEditor (LuppProcessor& p)
     addAndMakeVisible (mixPanel);
     addAndMakeVisible (refPanel);
     addAndMakeVisible (refList);
+    addAndMakeVisible (analyserPanel);
 
     // Monitor mode buttons
     const juce::StringArray monitorNames { "Stereo", "Mono", "L", "R", "Side" };
@@ -427,8 +493,8 @@ LuppEditor::LuppEditor (LuppProcessor& p)
 
     setWantsKeyboardFocus (true);
     setResizable (true, true);
-    setResizeLimits (820, 540, 2560, 1600);
-    setSize (1100, 680);
+    setResizeLimits (980, 680, 2560, 1600);
+    setSize (1260, 840);
 
     timerCallback();   // correct state on the very first frame
     startTimerHz (30);
@@ -519,14 +585,18 @@ void LuppEditor::resized()
     offsetLabel.setBounds (offsetRow.removeFromLeft (130));
     offsetSlider.setBounds (offsetRow);
 
-    // Right: A/B switch and meters
-    abSwitch.setBounds (body.removeFromTop (juce::jlimit (64, 110, body.getHeight() / 6)));
-    body.removeFromTop (16);
+    // Right: A/B switch, analyser, meters
+    abSwitch.setBounds (body.removeFromTop (60));
+    body.removeFromTop (12);
 
-    const int half = (body.getWidth() - 16) / 2;
-    mixPanel.setBounds (body.removeFromLeft (half));
-    body.removeFromLeft (16);
-    refPanel.setBounds (body);
+    auto meters = body.removeFromBottom (150);
+    body.removeFromBottom (12);
+    analyserPanel.setBounds (body);
+
+    const int half = (meters.getWidth() - 12) / 2;
+    mixPanel.setBounds (meters.removeFromLeft (half));
+    meters.removeFromLeft (12);
+    refPanel.setBounds (meters);
 }
 
 bool LuppEditor::keyPressed (const juce::KeyPress& key)
@@ -641,6 +711,7 @@ void LuppEditor::timerCallback()
 
     mixPanel.repaint();
     refPanel.repaint();
+    analyserPanel.update();
     repaint (statusBar);
 }
 
