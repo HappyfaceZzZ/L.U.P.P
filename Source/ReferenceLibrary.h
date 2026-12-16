@@ -1,18 +1,30 @@
 #pragma once
 
 #include <juce_audio_formats/juce_audio_formats.h>
+#include <juce_data_structures/juce_data_structures.h>
 #include <juce_events/juce_events.h>
 #include <atomic>
 #include <memory>
 #include <vector>
+#include <optional>
+#include <array>
+#include "dsp/SpectrumCore.h"
 
 namespace lupp
 {
+
+// Min/max envelope of a whole file for the waveform view
+struct WaveformOverview
+{
+    double bucketSeconds = 0.01;
+    std::vector<float> minimum, maximum;
+};
 
 // One reference track in the list.
 struct ReferenceEntry
 {
     enum class Status { Pending, Analysing, Ready, Error };
+    static constexpr int kNumCues = 4;
 
     int id = 0;                       // stable id (indices shift when the list changes)
     juce::File file;
@@ -20,18 +32,32 @@ struct ReferenceEntry
     Status status = Status::Pending;
     juce::String error;
 
+    // Analysis of the whole file
     float integratedLufs = std::numeric_limits<float>::quiet_NaN();
     float loudnessRange  = 0.0f;
     float samplePeakDb   = -100.0f;
+    float truePeakDb     = -100.0f;
+    float maxShortTerm   = -100.0f;
     double lengthSeconds = 0.0;
     juce::int64 fileModTime = 0;      // used to trust cached analysis on project reload
 
-    std::vector<float> spectrumDb;    // long-term average spectrum on SpectrumCore's grid (empty until analysed)
-    bool visible = false;             // drawn as its own curve in the analyser (the active one always is)
+    std::shared_ptr<const Profile> profile;                    // spectrum, stereo, correlation, band dynamics
+    std::shared_ptr<const std::vector<float>> shortTermHistory; // 100 ms slots, file timeline
+    std::shared_ptr<const std::vector<float>> psrHistory;       // 100 ms slots, file timeline
+    std::shared_ptr<const WaveformOverview> overview;          // not saved; rebuilt when needed
+
+    // User settings
+    bool visible = false;             // drawn as its own curve (the active one always is)
     bool inCorridor = true;           // part of the "genre corridor" average
+    std::array<double, kNumCues> cues { -1.0, -1.0, -1.0, -1.0 };   // seconds in the file, < 0 = unset
+    double loopStart = 0.0, loopEnd = 0.0;                          // seconds, valid when end > start
 
     bool hasLoudness() const { return status == Status::Ready && ! std::isnan (integratedLufs); }
-    bool hasSpectrum() const { return status == Status::Ready && ! spectrumDb.empty(); }
+    bool hasSpectrum() const { return status == Status::Ready && profile != nullptr; }
+    bool hasLoop() const     { return loopEnd > loopStart + 0.05; }
+
+    juce::ValueTree toValueTree() const;
+    static ReferenceEntry fromValueTree (const juce::ValueTree&);
 };
 
 // Decoded audio of the active reference, resampled to the host rate, always stereo.
@@ -43,8 +69,8 @@ struct ReferenceAudio
     juce::AudioBuffer<float> buffer;
 };
 
-// Holds the reference list, analyses loudness of every reference in the background and
-// keeps the active reference decoded in RAM for the audio thread.
+// Holds the reference list, analyses every reference in the background and keeps
+// the active reference decoded in RAM for the audio thread.
 class ReferenceLibrary : public juce::ChangeBroadcaster,
                          private juce::Thread
 {
@@ -58,19 +84,21 @@ public:
     // --- message thread -------------------------------------------------------
     void setHostSampleRate (double rate);
 
-    // Adds files (up to kMaxReferences in total). Returns how many were added.
-    int addFiles (const juce::StringArray& paths);
-    void restoreEntry (const ReferenceEntry& cached);   // used when loading plugin state
+    int addFiles (const juce::StringArray& paths);   // up to kMaxReferences in total; returns how many were added
+    void restoreEntry (const ReferenceEntry& cached);
     void removeEntry (int id);
     void moveEntry (int id, int newIndex);
     void clear();
 
     void setActive (int id);
+    int getActiveId() const { return activeId.load(); }
     bool setVisible (int id, bool shouldBeVisible);   // false if the limit is reached
     void setInCorridor (int id, bool inCorridor);
-    int getActiveId() const { return activeId.load(); }
+    void setCue (int id, int cueIndex, double seconds);      // seconds < 0 clears
+    void setLoop (int id, double startSeconds, double endSeconds);
 
     std::vector<ReferenceEntry> getEntries() const;
+    std::optional<ReferenceEntry> getActiveEntry() const;
     bool isActiveLoaded() const;
 
     // Allocates the scratch space used for crossfades (call from prepareToPlay)
@@ -82,26 +110,34 @@ public:
     // the previous one is crossfaded out over ~10 ms. Never blocks.
     // Returns the entry id of the audio that is playing, 0 if none, -1 if the
     // loader held the lock this block (dest is silent then).
-    int readActive (juce::AudioBuffer<float>& dest, juce::int64 startSample, int numSamples);
+    int readActive (juce::AudioBuffer<float>& dest, juce::int64 startSample, int numSamples, int destOffset = 0);
 
     // Plain read of the current reference at any position (no switch crossfade).
-    // Used to continue the old position while crossfading after a transport jump.
-    bool readAt (juce::AudioBuffer<float>& dest, juce::int64 startSample, int numSamples) const;
+    bool readAt (juce::AudioBuffer<float>& dest, juce::int64 startSample, int numSamples, int destOffset = 0) const;
 
     juce::int64 activeLengthSamples() const { return activeLength.load(); }
 
-    // Loudness values the processor uses for matching (NaN when unknown)
-    float activeIntegratedLufs() const  { return activeLufs.load(); }
+    // Loop region of the active reference in host-rate samples (start >= end: no loop)
+    juce::int64 activeLoopStart() const { return loopStartSamples.load(); }
+    juce::int64 activeLoopEnd() const   { return loopEndSamples.load(); }
+
+    // Loudness values the processor uses (NaN when unknown)
+    float activeIntegratedLufs() const   { return activeLufs.load(); }
+    float activeTruePeakDb() const       { return activeTruePeak.load(); }
     float quietestIntegratedLufs() const { return quietestLufs.load(); }
+
+    // Full analysis of a decoded stereo buffer (also used by the tests)
+    static void analyse (const juce::AudioBuffer<float>& audio, int numSamples, double rate, ReferenceEntry& into);
+    static std::shared_ptr<const WaveformOverview> makeOverview (const juce::AudioBuffer<float>& audio, int numSamples, double rate);
 
 private:
     void run() override;
     void loadActive();
     void analysePending();
-    void updateDerivedLoudness();   // call with entriesLock held
-
+    void updateDerived();   // call with entriesLock held
+    void releaseFinishedPrevious();
     std::unique_ptr<juce::AudioFormatReader> openReader (const juce::File& f);
-    static void analyse (const juce::AudioBuffer<float>& audio, double rate, ReferenceEntry& into);
+    static void copyResults (const ReferenceEntry& from, ReferenceEntry& to);
 
     juce::AudioFormatManager& formatManager;
 
@@ -121,10 +157,10 @@ private:
     int switchFadePos = 0, switchFadeLength = 480;
     std::atomic<bool> previousFinished { false };
 
-    void releaseFinishedPrevious();
-
     std::atomic<float> activeLufs { std::numeric_limits<float>::quiet_NaN() };
+    std::atomic<float> activeTruePeak { -100.0f };
     std::atomic<float> quietestLufs { std::numeric_limits<float>::quiet_NaN() };
+    std::atomic<juce::int64> loopStartSamples { 0 }, loopEndSamples { 0 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ReferenceLibrary)
 };

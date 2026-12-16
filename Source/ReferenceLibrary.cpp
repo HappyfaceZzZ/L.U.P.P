@@ -1,6 +1,6 @@
 #include "ReferenceLibrary.h"
 #include "dsp/LoudnessMeter.h"
-#include "dsp/SpectrumCore.h"
+#include "dsp/TruePeak.h"
 
 namespace lupp
 {
@@ -34,7 +34,212 @@ namespace
         lengthOut = len;
         return true;
     }
+
+    // --- compact serialisation helpers --------------------------------------
+    juce::String floatsToBase64 (const float* data, size_t count)
+    {
+        return juce::MemoryBlock (data, count * sizeof (float)).toBase64Encoding();
+    }
+
+    juce::String historyToBase64 (const std::vector<float>& v)
+    {
+        std::vector<juce::int16> q (v.size());
+        for (size_t i = 0; i < v.size(); ++i)
+            q[i] = std::isnan (v[i]) ? std::numeric_limits<juce::int16>::min()
+                                     : (juce::int16) juce::jlimit (-32000, 32000, (int) std::lround (v[i] * 100.0f));
+        return juce::MemoryBlock (q.data(), q.size() * sizeof (juce::int16)).toBase64Encoding();
+    }
+
+    std::shared_ptr<const std::vector<float>> historyFromBase64 (const juce::String& s)
+    {
+        juce::MemoryBlock mb;
+        if (s.isEmpty() || ! mb.fromBase64Encoding (s) || mb.getSize() % sizeof (juce::int16) != 0)
+            return nullptr;
+        const auto n = mb.getSize() / sizeof (juce::int16);
+        auto v = std::make_shared<std::vector<float>> (n);
+        const auto* q = static_cast<const juce::int16*> (mb.getData());
+        for (size_t i = 0; i < n; ++i)
+            (*v)[i] = q[i] == std::numeric_limits<juce::int16>::min() ? std::numeric_limits<float>::quiet_NaN() : (float) q[i] / 100.0f;
+        return v;
+    }
 }
+
+// ---------------------------------------------------------------------------
+// ReferenceEntry state
+// ---------------------------------------------------------------------------
+
+juce::ValueTree ReferenceEntry::toValueTree() const
+{
+    juce::ValueTree t ("Reference");
+    t.setProperty ("path", file.getFullPathName(), nullptr);
+    t.setProperty ("lufs", hasLoudness() ? (double) integratedLufs : -1000.0, nullptr);
+    t.setProperty ("lra", (double) loudnessRange, nullptr);
+    t.setProperty ("peak", (double) samplePeakDb, nullptr);
+    t.setProperty ("truePeak", (double) truePeakDb, nullptr);
+    t.setProperty ("maxShort", (double) maxShortTerm, nullptr);
+    t.setProperty ("length", lengthSeconds, nullptr);
+    t.setProperty ("modTime", fileModTime, nullptr);
+    t.setProperty ("visible", visible, nullptr);
+    t.setProperty ("corridor", inCorridor, nullptr);
+    t.setProperty ("loopStart", loopStart, nullptr);
+    t.setProperty ("loopEnd", loopEnd, nullptr);
+    for (int i = 0; i < kNumCues; ++i)
+        t.setProperty ("cue" + juce::String (i), cues[(size_t) i], nullptr);
+
+    if (profile != nullptr)
+    {
+        std::vector<float> all;
+        all.reserve ((size_t) (Profile::kNumGrids * kSpectrumGridSize + 4));
+        for (int g = 0; g < Profile::kNumGrids; ++g)
+            all.insert (all.end(), profile->grid (g).begin(), profile->grid (g).end());
+        all.push_back (profile->corrTotal);
+        all.push_back (profile->panTotal);
+        all.push_back (profile->widthTotal);
+        all.push_back (profile->monoLossDb);
+        t.setProperty ("profile", floatsToBase64 (all.data(), all.size()), nullptr);
+        t.setProperty ("profileHasDyn", profile->hasDynamics, nullptr);
+    }
+    if (shortTermHistory != nullptr) t.setProperty ("historyS", historyToBase64 (*shortTermHistory), nullptr);
+    if (psrHistory != nullptr)       t.setProperty ("historyPsr", historyToBase64 (*psrHistory), nullptr);
+    return t;
+}
+
+ReferenceEntry ReferenceEntry::fromValueTree (const juce::ValueTree& t)
+{
+    ReferenceEntry e;
+    e.file = juce::File (t.getProperty ("path").toString());
+    const double lufs = t.getProperty ("lufs", -1000.0);
+    e.integratedLufs = lufs > -999.0 ? (float) lufs : std::numeric_limits<float>::quiet_NaN();
+    e.loudnessRange = (float) (double) t.getProperty ("lra", 0.0);
+    e.samplePeakDb = (float) (double) t.getProperty ("peak", -100.0);
+    e.truePeakDb = (float) (double) t.getProperty ("truePeak", -100.0);
+    e.maxShortTerm = (float) (double) t.getProperty ("maxShort", -100.0);
+    e.lengthSeconds = t.getProperty ("length", 0.0);
+    e.fileModTime = (juce::int64) t.getProperty ("modTime", 0);
+    e.visible = t.getProperty ("visible", false);
+    e.inCorridor = t.getProperty ("corridor", true);
+    e.loopStart = t.getProperty ("loopStart", 0.0);
+    e.loopEnd = t.getProperty ("loopEnd", 0.0);
+    for (int i = 0; i < kNumCues; ++i)
+        e.cues[(size_t) i] = t.getProperty ("cue" + juce::String (i), -1.0);
+
+    juce::MemoryBlock mb;
+    const size_t expected = sizeof (float) * (size_t) (Profile::kNumGrids * kSpectrumGridSize + 4);
+    if (mb.fromBase64Encoding (t.getProperty ("profile").toString()) && mb.getSize() == expected)
+    {
+        auto p = std::make_shared<Profile>();
+        const auto* f = static_cast<const float*> (mb.getData());
+        for (int g = 0; g < Profile::kNumGrids; ++g, f += kSpectrumGridSize)
+            std::copy (f, f + kSpectrumGridSize, p->grid (g).begin());
+        p->corrTotal = f[0]; p->panTotal = f[1]; p->widthTotal = f[2]; p->monoLossDb = f[3];
+        p->hasDynamics = t.getProperty ("profileHasDyn", false);
+        e.profile = p;
+    }
+    e.shortTermHistory = historyFromBase64 (t.getProperty ("historyS").toString());
+    e.psrHistory = historyFromBase64 (t.getProperty ("historyPsr").toString());
+    return e;
+}
+
+// ---------------------------------------------------------------------------
+// Analysis
+// ---------------------------------------------------------------------------
+
+void ReferenceLibrary::analyse (const juce::AudioBuffer<float>& audio, int total, double rate, ReferenceEntry& into)
+{
+    LoudnessMeter meter;
+    meter.prepare (rate, 2);
+    TruePeakMeter tp;
+    tp.prepare (rate);
+    SpectrumCore spectrum;
+    spectrum.prepare (rate);
+    SpectrumAverage average;
+
+    auto shortTerm = std::make_shared<std::vector<float>>();
+    auto psr = std::make_shared<std::vector<float>>();
+    std::array<float, 30> peakWindow {};   // true peak per 100 ms, last 3 s
+    int peakPos = 0;
+
+    const int chunk = (int) std::lround (rate * 0.1);   // one loudness sub-block
+    int64_t lastCount = 0;
+    float maxShort = LoudnessMeter::kSilence;
+
+    for (int pos = 0; pos < total; pos += chunk)
+    {
+        const int n = std::min (chunk, total - pos);
+        const float* ch[] = { audio.getReadPointer (0, pos), audio.getReadPointer (1, pos) };
+        meter.process (ch, 2, n);
+        tp.process (ch, 2, n);
+        spectrum.process (ch[0], ch[1], n, [&] (const BandSums& s, float mean) { average.add (s, mean); });
+
+        while (lastCount < meter.subBlockCount())
+        {
+            ++lastCount;
+            peakWindow[(size_t) peakPos] = tp.takeWindowPeak();
+            peakPos = (peakPos + 1) % (int) peakWindow.size();
+
+            const float s = meter.shortTerm();
+            const bool valid = s > -69.9f;
+            shortTerm->push_back (valid ? s : std::numeric_limits<float>::quiet_NaN());
+            const float pk = *std::max_element (peakWindow.begin(), peakWindow.end());
+            psr->push_back (valid && pk > 0.0f ? TruePeakMeter::toDb (pk) - s : std::numeric_limits<float>::quiet_NaN());
+            if (valid) maxShort = std::max (maxShort, s);
+        }
+    }
+
+    const float lufs = meter.integrated();
+    into.integratedLufs = lufs <= LoudnessMeter::kSilence ? std::numeric_limits<float>::quiet_NaN() : lufs;
+    into.loudnessRange = meter.loudnessRange();
+    into.samplePeakDb = meter.samplePeakDb();
+    into.truePeakDb = tp.maxDb();
+    into.maxShortTerm = maxShort;
+    into.lengthSeconds = (double) total / rate;
+    into.shortTermHistory = shortTerm;
+    into.psrHistory = psr;
+    into.profile = average.isEmpty() ? nullptr : std::make_shared<Profile> (average.toProfile());
+    into.overview = makeOverview (audio, total, rate);
+}
+
+std::shared_ptr<const WaveformOverview> ReferenceLibrary::makeOverview (const juce::AudioBuffer<float>& audio, int total, double rate)
+{
+    auto o = std::make_shared<WaveformOverview>();
+    o->bucketSeconds = 0.01;
+    const int bucket = juce::jmax (1, (int) std::lround (rate * o->bucketSeconds));
+    const int buckets = (total + bucket - 1) / bucket;
+    o->minimum.resize ((size_t) buckets);
+    o->maximum.resize ((size_t) buckets);
+    const float* l = audio.getReadPointer (0);
+    const float* r = audio.getReadPointer (1);
+    for (int b = 0; b < buckets; ++b)
+    {
+        float lo = 0.0f, hi = 0.0f;
+        const int end = std::min (total, (b + 1) * bucket);
+        for (int i = b * bucket; i < end; ++i)
+        {
+            const float m = 0.5f * (l[i] + r[i]);
+            lo = std::min (lo, m);
+            hi = std::max (hi, m);
+        }
+        o->minimum[(size_t) b] = lo;
+        o->maximum[(size_t) b] = hi;
+    }
+    return o;
+}
+
+void ReferenceLibrary::copyResults (const ReferenceEntry& from, ReferenceEntry& to)
+{
+    to.integratedLufs = from.integratedLufs;
+    to.loudnessRange = from.loudnessRange;
+    to.samplePeakDb = from.samplePeakDb;
+    to.truePeakDb = from.truePeakDb;
+    to.maxShortTerm = from.maxShortTerm;
+    to.lengthSeconds = from.lengthSeconds;
+    to.profile = from.profile;
+    to.shortTermHistory = from.shortTermHistory;
+    to.psrHistory = from.psrHistory;
+    to.overview = from.overview;
+}
+
+// ---------------------------------------------------------------------------
 
 ReferenceLibrary::ReferenceLibrary (juce::AudioFormatManager& formats)
     : juce::Thread ("L.U.P.P reference loader"),
@@ -60,6 +265,10 @@ void ReferenceLibrary::setHostSampleRate (double rate)
         return;
 
     hostRate.store (rate);
+    {
+        const juce::ScopedLock sl (entriesLock);
+        updateDerived();
+    }
     reloadRequested.store (true);
     notify();
 }
@@ -125,7 +334,7 @@ void ReferenceLibrary::restoreEntry (const ReferenceEntry& cached)
         else if (e.fileModTime != 0
                  && e.fileModTime == e.file.getLastModificationTime().toMilliseconds()
                  && ! std::isnan (e.integratedLufs)
-                 && (int) e.spectrumDb.size() == SpectrumCore::kGridSize)
+                 && e.profile != nullptr && e.shortTermHistory != nullptr && e.psrHistory != nullptr)
         {
             e.status = ReferenceEntry::Status::Ready;   // cached analysis is still valid
         }
@@ -136,7 +345,7 @@ void ReferenceLibrary::restoreEntry (const ReferenceEntry& cached)
         }
 
         entries.push_back (e);
-        updateDerivedLoudness();
+        updateDerived();
     }
     notify();
     sendChangeMessage();
@@ -158,7 +367,7 @@ void ReferenceLibrary::removeEntry (int id)
             const int newActive = entries.empty() ? 0 : entries[std::min (index, entries.size() - 1)].id;
             setActive (newActive);   // entriesLock is re-entrant
         }
-        updateDerivedLoudness();
+        updateDerived();
     }
     sendChangeMessage();
 }
@@ -184,7 +393,7 @@ void ReferenceLibrary::clear()
     {
         const juce::ScopedLock sl (entriesLock);
         entries.clear();
-        updateDerivedLoudness();
+        updateDerived();
     }
     setActive (0);
     sendChangeMessage();
@@ -216,7 +425,7 @@ void ReferenceLibrary::setActive (int id)
 
     {
         const juce::ScopedLock sl (entriesLock);
-        updateDerivedLoudness();
+        updateDerived();
     }
 
     reloadRequested.store (true);
@@ -253,10 +462,49 @@ void ReferenceLibrary::setInCorridor (int id, bool inCorridor)
     sendChangeMessage();
 }
 
+void ReferenceLibrary::setCue (int id, int cueIndex, double seconds)
+{
+    if (! juce::isPositiveAndBelow (cueIndex, ReferenceEntry::kNumCues))
+        return;
+    {
+        const juce::ScopedLock sl (entriesLock);
+        for (auto& e : entries)
+            if (e.id == id)
+                e.cues[(size_t) cueIndex] = seconds < 0.0 ? -1.0 : juce::jmin (seconds, e.lengthSeconds > 0.0 ? e.lengthSeconds : seconds);
+    }
+    sendChangeMessage();
+}
+
+void ReferenceLibrary::setLoop (int id, double startSeconds, double endSeconds)
+{
+    {
+        const juce::ScopedLock sl (entriesLock);
+        for (auto& e : entries)
+            if (e.id == id)
+            {
+                if (endSeconds < startSeconds) std::swap (startSeconds, endSeconds);
+                const double maxLen = e.lengthSeconds > 0.0 ? e.lengthSeconds : endSeconds;
+                e.loopStart = juce::jlimit (0.0, maxLen, startSeconds);
+                e.loopEnd = juce::jlimit (0.0, maxLen, endSeconds);
+            }
+        updateDerived();
+    }
+    sendChangeMessage();
+}
+
 std::vector<ReferenceEntry> ReferenceLibrary::getEntries() const
 {
     const juce::ScopedLock sl (entriesLock);
     return entries;
+}
+
+std::optional<ReferenceEntry> ReferenceLibrary::getActiveEntry() const
+{
+    const juce::ScopedLock sl (entriesLock);
+    for (auto& e : entries)
+        if (e.id == activeId.load())
+            return e;
+    return std::nullopt;
 }
 
 bool ReferenceLibrary::isActiveLoaded() const
@@ -278,12 +526,12 @@ void ReferenceLibrary::prepareAudio (double sampleRate, int maxBlockSize)
 
 namespace
 {
-    // Copies [start, start + n) of a reference into dest (silence outside the file)
-    void copyRange (const ReferenceAudio& audio, juce::AudioBuffer<float>& dest, juce::int64 start, int n)
+    // Copies [start, start + n) of a reference into dest at destOffset (silence outside the file)
+    void copyRange (const ReferenceAudio& audio, juce::AudioBuffer<float>& dest, juce::int64 start, int n, int destOffset)
     {
         const int chans = juce::jmin (2, dest.getNumChannels());
         for (int ch = 0; ch < chans; ++ch)
-            dest.clear (ch, 0, n);
+            dest.clear (ch, destOffset, n);
 
         const auto from = std::max<juce::int64> (start, 0);
         const auto to   = std::min<juce::int64> (start + n, audio.length);
@@ -291,33 +539,35 @@ namespace
             return;
 
         for (int ch = 0; ch < chans; ++ch)
-            dest.copyFrom (ch, (int) (from - start), audio.buffer, ch, (int) from, (int) (to - from));
+            dest.copyFrom (ch, destOffset + (int) (from - start), audio.buffer, ch, (int) from, (int) (to - from));
     }
 }
 
-int ReferenceLibrary::readActive (juce::AudioBuffer<float>& dest, juce::int64 startSample, int numSamples)
+int ReferenceLibrary::readActive (juce::AudioBuffer<float>& dest, juce::int64 startSample, int numSamples, int destOffset)
 {
     const juce::SpinLock::ScopedTryLockType tl (audioLock);
     if (! tl.isLocked())
     {
-        dest.clear (0, numSamples);
+        for (int ch = 0; ch < juce::jmin (2, dest.getNumChannels()); ++ch)
+            dest.clear (ch, destOffset, numSamples);
         return -1;
     }
 
     if (activeAudio != nullptr)
-        copyRange (*activeAudio, dest, startSample, numSamples);
+        copyRange (*activeAudio, dest, startSample, numSamples, destOffset);
     else
-        dest.clear (0, numSamples);
+        for (int ch = 0; ch < juce::jmin (2, dest.getNumChannels()); ++ch)
+            dest.clear (ch, destOffset, numSamples);
 
     // Crossfade out the reference we just switched away from
     if (previousAudio != nullptr && ! previousFinished.load())
     {
         if (switchFadePos < switchFadeLength && switchScratch.getNumSamples() >= numSamples)
         {
-            copyRange (*previousAudio, switchScratch, startSample, numSamples);
+            copyRange (*previousAudio, switchScratch, startSample, numSamples, 0);
             for (int ch = 0; ch < juce::jmin (2, dest.getNumChannels()); ++ch)
             {
-                auto* d = dest.getWritePointer (ch);
+                auto* d = dest.getWritePointer (ch, destOffset);
                 const auto* p = switchScratch.getReadPointer (ch);
                 for (int i = 0; i < numSamples; ++i)
                 {
@@ -334,12 +584,12 @@ int ReferenceLibrary::readActive (juce::AudioBuffer<float>& dest, juce::int64 st
     return activeAudio != nullptr ? activeAudio->entryId : 0;
 }
 
-bool ReferenceLibrary::readAt (juce::AudioBuffer<float>& dest, juce::int64 startSample, int numSamples) const
+bool ReferenceLibrary::readAt (juce::AudioBuffer<float>& dest, juce::int64 startSample, int numSamples, int destOffset) const
 {
     const juce::SpinLock::ScopedTryLockType tl (audioLock);
     if (! tl.isLocked() || activeAudio == nullptr)
         return false;
-    copyRange (*activeAudio, dest, startSample, numSamples);
+    copyRange (*activeAudio, dest, startSample, numSamples, destOffset);
     return true;
 }
 
@@ -403,7 +653,7 @@ void ReferenceLibrary::loadActive()
         return;
 
     juce::File file;
-    bool needsAnalysis = false;
+    bool needsAnalysis = false, needsOverview = false;
     {
         const juce::ScopedLock sl (entriesLock);
         const auto it = std::find_if (entries.begin(), entries.end(), [id] (const ReferenceEntry& e) { return e.id == id; });
@@ -411,6 +661,7 @@ void ReferenceLibrary::loadActive()
             return;
         file = it->file;
         needsAnalysis = it->status == ReferenceEntry::Status::Pending;
+        needsOverview = it->overview == nullptr;
         if (needsAnalysis)
             it->status = ReferenceEntry::Status::Analysing;
     }
@@ -432,25 +683,31 @@ void ReferenceLibrary::loadActive()
     if (! decodeStereo (*reader, decoded, length)) { fail ("Empty or over 30 min"); return; }
 
     // Analyse at the file's own rate (more accurate than after resampling)
-    if (needsAnalysis)
+    if (needsAnalysis || needsOverview)
     {
         ReferenceEntry result;
-        analyse (decoded, reader->sampleRate, result);
-        result.lengthSeconds = (double) length / reader->sampleRate;
+        if (needsAnalysis)
+            analyse (decoded, (int) length, reader->sampleRate, result);
+        else
+            result.overview = makeOverview (decoded, (int) length, reader->sampleRate);
 
         const juce::ScopedLock sl (entriesLock);
         for (auto& e : entries)
             if (e.id == id)
             {
-                e.integratedLufs = result.integratedLufs;
-                e.loudnessRange = result.loudnessRange;
-                e.samplePeakDb = result.samplePeakDb;
-                e.lengthSeconds = result.lengthSeconds;
-                e.spectrumDb = result.spectrumDb;
-                e.status = ReferenceEntry::Status::Ready;
+                if (needsAnalysis)
+                {
+                    copyResults (result, e);
+                    e.status = ReferenceEntry::Status::Ready;
+                }
+                else
+                {
+                    e.overview = result.overview;
+                }
             }
-        updateDerivedLoudness();
+        updateDerived();
     }
+    sendChangeMessage();
 
     if (threadShouldExit() || activeId.load() != id)
         return;
@@ -497,7 +754,7 @@ void ReferenceLibrary::loadActive()
 
     {
         const juce::ScopedLock sl (entriesLock);
-        updateDerivedLoudness();
+        updateDerived();
     }
     sendChangeMessage();
 }
@@ -530,8 +787,7 @@ void ReferenceLibrary::analysePending()
         juce::int64 length = 0;
         if (decodeStereo (*reader, decoded, length))
         {
-            analyse (decoded, reader->sampleRate, result);
-            result.lengthSeconds = (double) length / reader->sampleRate;
+            analyse (decoded, (int) length, reader->sampleRate, result);
             result.status = ReferenceEntry::Status::Ready;
         }
         else result.error = "Empty or over 30 min";
@@ -545,67 +801,46 @@ void ReferenceLibrary::analysePending()
             {
                 e.status = result.status;
                 e.error = result.error;
-                e.integratedLufs = result.integratedLufs;
-                e.loudnessRange = result.loudnessRange;
-                e.samplePeakDb = result.samplePeakDb;
-                e.lengthSeconds = result.lengthSeconds;
-                e.spectrumDb = result.spectrumDb;
+                copyResults (result, e);
             }
-        updateDerivedLoudness();
+        updateDerived();
     }
     sendChangeMessage();
 }
 
-void ReferenceLibrary::analyse (const juce::AudioBuffer<float>& audio, double rate, ReferenceEntry& into)
-{
-    LoudnessMeter meter;
-    meter.prepare (rate, 2);
-
-    SpectrumCore spectrum;
-    spectrum.prepare (rate);
-    SpectrumAverage average;
-
-    const int total = audio.getNumSamples() - kPadSamples;
-    constexpr int chunk = 4096;
-    for (int pos = 0; pos < total; pos += chunk)
-    {
-        const int n = std::min (chunk, total - pos);
-        const float* ch[] = { audio.getReadPointer (0, pos), audio.getReadPointer (1, pos) };
-        meter.process (ch, 2, n);
-        spectrum.process (ch[0], ch[1], n, [&] (const SpectrumCore::Grid& p, float mean) { average.add (p, mean); });
-    }
-
-    if (! average.isEmpty())
-    {
-        SpectrumCore::Grid db;
-        average.toDb (db);
-        into.spectrumDb.assign (db.begin(), db.end());
-    }
-
-    const float lufs = meter.integrated();
-    into.integratedLufs = lufs <= LoudnessMeter::kSilence ? std::numeric_limits<float>::quiet_NaN() : lufs;
-    into.loudnessRange = meter.loudnessRange();
-    into.samplePeakDb = meter.samplePeakDb();
-}
-
-void ReferenceLibrary::updateDerivedLoudness()
+void ReferenceLibrary::updateDerived()
 {
     const int id = activeId.load();
+    const double rate = hostRate.load();
     float active = std::numeric_limits<float>::quiet_NaN();
+    float activeTp = -100.0f;
     float quietest = std::numeric_limits<float>::quiet_NaN();
+    juce::int64 ls = 0, le = 0;
 
     for (auto& e : entries)
     {
-        if (! e.hasLoudness())
-            continue;
         if (e.id == id)
-            active = e.integratedLufs;
-        if (std::isnan (quietest) || e.integratedLufs < quietest)
+        {
+            if (e.hasLoop() && rate > 0.0)
+            {
+                ls = (juce::int64) std::llround (e.loopStart * rate);
+                le = (juce::int64) std::llround (e.loopEnd * rate);
+            }
+            if (e.hasLoudness())
+            {
+                active = e.integratedLufs;
+                activeTp = e.truePeakDb;
+            }
+        }
+        if (e.hasLoudness() && (std::isnan (quietest) || e.integratedLufs < quietest))
             quietest = e.integratedLufs;
     }
 
     activeLufs.store (active);
+    activeTruePeak.store (activeTp);
     quietestLufs.store (quietest);
+    loopStartSamples.store (ls);
+    loopEndSamples.store (le);
 }
 
 } // namespace lupp

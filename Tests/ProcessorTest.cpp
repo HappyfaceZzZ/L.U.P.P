@@ -5,7 +5,7 @@
 
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
-#include "ui/AnalyserPanel.h"
+#include "ui/ViewData.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <cstdio>
 
@@ -68,19 +68,22 @@ namespace
         }
     };
 
-    void writePinkWav (const juce::File& f, double rate, double seconds, float lpHz, float gain, int seed)
+    void writePinkWav (const juce::File& f, double rate, double seconds, float lpHz, float gain, int seed, float width = 0.35f)
     {
         f.deleteFile();
         juce::WavAudioFormat wav;
         auto stream = f.createOutputStream();
         std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (stream.release(), rate, 2, 24, {}, 0));
         juce::AudioBuffer<float> b (2, (int) (rate * seconds));
-        Pink l, r; l.rng.setSeed (seed); r.rng.setSeed (seed + 1);
+        // mid + width * side, with a slow level movement so dynamics graphs have something to show
+        Pink m, sd; m.rng.setSeed (seed); sd.rng.setSeed (seed + 1);
         const float c = lpHz > 0 ? 1.0f - std::exp (-2.0f * juce::MathConstants<float>::pi * lpHz / (float) rate) : 0.0f;
         for (int i = 0; i < b.getNumSamples(); ++i)
         {
-            b.setSample (0, i, gain * l.next (c));
-            b.setSample (1, i, gain * r.next (c));
+            const float env = 0.75f + 0.25f * std::sin (2.0f * juce::MathConstants<float>::pi * (float) i / (float) rate * 0.5f);
+            const float mv = m.next (c), sv = sd.next (c);
+            b.setSample (0, i, gain * env * (mv + width * sv));
+            b.setSample (1, i, gain * env * (mv - width * sv));
         }
         w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
     }
@@ -204,9 +207,9 @@ int main (int argc, char** argv)
         for (int blk = 0; blk < 48000 * 40 / 4096; ++blk)
         {
             for (int i = 0; i < 4096; ++i) { l[(size_t) i] = pl.next (0.0f); r[(size_t) i] = pr.next (0.0f); }
-            core.process (l.data(), r.data(), 4096, [&] (const SpectrumCore::Grid& p, float m) { avg.add (p, m); });
+            core.process (l.data(), r.data(), 4096, [&] (const BandSums& p, float m) { avg.add (p, m); });
         }
-        SpectrumCore::Grid db; avg.toDb (db);
+        const Grid db = avg.toProfile().powerDb;
         float lo = 1e9f, hi = -1e9f;
         for (int i = 0; i < SpectrumCore::kGridSize; ++i)
         {
@@ -219,13 +222,13 @@ int main (int argc, char** argv)
 
         // A 1 kHz sine peaks at the 1 kHz grid point
         SpectrumCore core2; core2.prepare (44100.0);
-        SpectrumCore::Grid last {};
+        Grid last {};
         std::vector<float> s1 (4096);
         double phase = 0;
         for (int blk = 0; blk < 20; ++blk)
         {
             for (auto& v : s1) { v = (float) std::sin (phase); phase += 2.0 * juce::MathConstants<double>::pi * 1000.0 / 44100.0; }
-            core2.process (s1.data(), s1.data(), 4096, [&] (const SpectrumCore::Grid& p, float) { last = p; });
+            core2.process (s1.data(), s1.data(), 4096, [&] (const BandSums& p, float) { last = p.pl; });
         }
         const auto peak = std::max_element (last.begin(), last.end()) - last.begin();
         expect ("sine 1 kHz peak position (Hz)", SpectrumCore::gridFrequency ((int) peak), 1000.0, 25.0);
@@ -233,7 +236,7 @@ int main (int argc, char** argv)
 
     {
         const auto entries = proc->library.getEntries();
-        expect ("reference has a long-term spectrum", entries.empty() ? 0 : (double) entries[0].spectrumDb.size(), SpectrumCore::kGridSize, 0);
+        expect ("reference has a long-term profile", (! entries.empty() && entries[0].profile != nullptr) ? 1 : 0, 1, 0);
         SpectrumAnalyser::Snapshot snap;
         juce::Thread::sleep (200);
         proc->analyser.getSnapshot (snap);
@@ -249,7 +252,9 @@ int main (int argc, char** argv)
     const auto restored = proc2->library.getEntries();
     expect ("restored reference count", (double) restored.size(), 1, 0);
     expect ("restored loudness from cache", restored.empty() ? 0.0 : restored[0].integratedLufs, -10.0, 0.15);
-    expect ("restored spectrum from cache", restored.empty() ? 0 : (double) restored[0].spectrumDb.size(), SpectrumCore::kGridSize, 0);
+    expect ("restored profile from cache", (! restored.empty() && restored[0].profile != nullptr) ? 1 : 0, 1, 0);
+    expect ("restored history from cache", (! restored.empty() && restored[0].shortTermHistory != nullptr && ! restored[0].shortTermHistory->empty()) ? 1 : 0, 1, 0);
+    expect ("restored entry is ready without re-analysis", (! restored.empty() && restored[0].status == ReferenceEntry::Status::Ready) ? 1 : 0, 1, 0);
     expect ("restored match mode", proc2->params.getRawParameterValue (ParamIDs::matchMode)->load(), (float) MatchMode::Target, 0);
 
     // Editor screenshots: three noise references with different tone, a noise "mix"
@@ -262,9 +267,9 @@ int main (int argc, char** argv)
         p3->prepareToPlay (48000.0, 512);
 
         const juce::File refs[] = { tmp.getChildFile ("Bright Master.wav"), tmp.getChildFile ("Warm Master.wav"), tmp.getChildFile ("Dark Master.wav") };
-        writePinkWav (refs[0], 44100.0, 20.0, 0.0f, 1.6f, 10);
-        writePinkWav (refs[1], 44100.0, 20.0, 9000.0f, 1.8f, 20);
-        writePinkWav (refs[2], 44100.0, 20.0, 3500.0f, 2.2f, 30);
+        writePinkWav (refs[0], 44100.0, 20.0, 0.0f, 1.2f, 10, 0.6f);
+        writePinkWav (refs[1], 44100.0, 20.0, 9000.0f, 1.4f, 20, 0.3f);
+        writePinkWav (refs[2], 44100.0, 20.0, 3500.0f, 1.7f, 30, 0.15f);
         p3->library.addFiles ({ refs[0].getFullPathName(), refs[1].getFullPathName(), refs[2].getFullPathName() });
         waitFor ([&] { auto e = p3->library.getEntries(); return e.size() == 3 && std::all_of (e.begin(), e.end(), [] (auto& x) { return x.hasSpectrum(); })
                                                          && p3->library.isActiveLoaded(); }, 30000);
@@ -272,24 +277,31 @@ int main (int argc, char** argv)
         p3->library.setVisible (e3[1].id, true);
         p3->library.setVisible (e3[2].id, true);
 
-        // mix: pink noise with a soft top end, run for a while
-        Pink ml, mr; mr.rng.setSeed (77);
+        // mix: pink noise with a soft top end, narrow stereo, run for a while
+        Pink ml, ms; ms.rng.setSeed (77);
         const float c = 1.0f - std::exp (-2.0f * juce::MathConstants<float>::pi * 6000.0f / 48000.0f);
         juce::AudioBuffer<float> buf (2, 512);
         juce::MidiBuffer midi;
         setParam (*p3, ParamIDs::ab, 1.0f);
-        for (int b = 0; b < 48000 * 12 / 512; ++b)
+        for (int b = 0; b < 48000 * 14 / 512; ++b)
         {
-            for (int i = 0; i < 512; ++i) { buf.setSample (0, i, 1.4f * ml.next (c)); buf.setSample (1, i, 1.4f * mr.next (c)); }
+            for (int i = 0; i < 512; ++i)
+            {
+                const float t = (float) (ph3.time + i) / 48000.0f;
+                const float env = 0.7f + 0.3f * std::sin (2.0f * juce::MathConstants<float>::pi * t * 0.25f);
+                const float mv = ml.next (c), sv = ms.next (c);
+                buf.setSample (0, i, 1.1f * env * (mv + 0.25f * sv));
+                buf.setSample (1, i, 1.1f * env * (mv - 0.25f * sv) * 0.9f);
+            }
             p3->processBlock (buf, midi);
             ph3.time += 512;
         }
         juce::Thread::sleep (300);
 
-        auto shoot = [&] (const juce::String& path, bool split, bool corridor)
+        auto shoot = [&] (const juce::String& path, bool split, bool corridor, int page = ViewSettings::Spectrum)
         {
             ViewSettings v = ViewSettings::load (p3->params.state);
-            v.split = split; v.corridor = corridor;
+            v.split = split; v.corridor = corridor; v.page = page;
             v.save (p3->params.state);
             std::unique_ptr<juce::AudioProcessorEditor> editor (p3->createEditor());
             editor->resized();
@@ -310,6 +322,20 @@ int main (int argc, char** argv)
         setParam (*p3, ParamIDs::bandHigh, 6000.0f);
         setParam (*p3, ParamIDs::bandOn, 1.0f);
         shoot (base + "_band.png", false, false);
+        setParam (*p3, ParamIDs::bandOn, 0.0f);
+
+        // cues and a loop on the active reference for the playback page
+        p3->library.setCue (e3[0].id, 0, 2.0);
+        p3->library.setCue (e3[0].id, 1, 6.5);
+        p3->library.setCue (e3[0].id, 2, 12.0);
+        p3->library.setLoop (e3[0].id, 2.0, 6.5);
+        waitFor ([&] { auto a = p3->library.getActiveEntry(); return a.has_value() && a->overview != nullptr; }, 20000);
+        shoot (base + "_playback.png", false, false, ViewSettings::Playback);
+        shoot (base + "_correlation.png", false, false, ViewSettings::Correlation);
+        shoot (base + "_stereo.png", false, false, ViewSettings::Stereo);
+        shoot (base + "_dynamics.png", false, false, ViewSettings::Dynamics);
+        setParam (*p3, ParamIDs::stream, 1.0f);
+        shoot (base + "_loudness.png", false, false, ViewSettings::Loudness);
         p3.reset();
     }
 

@@ -1,8 +1,9 @@
 #pragma once
 
-// Live spectrum analysis for A (mix) and B (playing reference).
-// The audio thread only copies samples into lock-free FIFOs; the FFTs run on a
-// background thread, which also builds the long-term average of the mix.
+// Live analysis for A (mix) and B (playing reference): spectrum, stereo and phase
+// per band, the long-term average of the mix, and the latest samples for the
+// vectorscope. The audio thread only copies samples into lock-free FIFOs; the FFTs
+// run on a background thread.
 
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_core/juce_core.h>
@@ -17,12 +18,14 @@ class SpectrumAnalyser : private juce::Thread
 {
 public:
     enum Side { A = 0, B = 1 };
-    using Grid = SpectrumCore::Grid;
+    static constexpr int kScopeSize = 1024;
 
     struct Snapshot
     {
-        Grid liveA {}, liveB {}, averageA {};
+        Profile liveA, liveB, averageA;
         bool hasLiveA = false, hasLiveB = false, hasAverageA = false;
+        std::array<float, kScopeSize> scopeL[2] {}, scopeR[2] {};   // latest samples per side
+        int64_t generation = 0;
     };
 
     SpectrumAnalyser() : juce::Thread ("L.U.P.P spectrum")
@@ -39,16 +42,9 @@ public:
     }
 
     // --- any thread ---------------------------------------------------------
-    void setSampleRate (double newRate)
-    {
-        pendingRate.store (newRate);
-        notify();
-    }
-
+    void setSampleRate (double newRate) { pendingRate.store (newRate); notify(); }
     void resetAverage()        { resetAverageRequested.store (true); }
     void resetLive (Side s)    { resetLiveRequested[(size_t) s].store (true); }
-
-    // Response time of the live curves in seconds
     void setLiveResponse (float seconds) { liveTimeConstant.store (juce::jmax (0.02f, seconds)); }
 
     // --- audio thread -------------------------------------------------------
@@ -85,8 +81,10 @@ private:
     struct SideState
     {
         SpectrumCore core;
-        std::array<float, SpectrumCore::kGridSize> smoothed {};
+        BandSums smoothed;
         bool hasLive = false;
+        std::array<float, kScopeSize> scopeL {}, scopeR {};
+        int scopePos = 0;
     };
 
     void run() override
@@ -98,7 +96,7 @@ private:
         {
             if (const double r = pendingRate.exchange (0.0); r > 0.0)
             {
-                for (auto& s : sides) { s.core.prepare (r); s.smoothed.fill (0.0f); s.hasLive = false; }
+                for (auto& s : sides) { s.core.prepare (r); s.smoothed = {}; s.hasLive = false; }
                 average.reset();
                 rate = r;
             }
@@ -108,17 +106,22 @@ private:
             if (resetAverageRequested.exchange (false))
                 average.reset();
 
+            bool anyData = false;
             for (int side = 0; side < 2; ++side)
             {
+                auto& st = sides[(size_t) side];
                 if (resetLiveRequested[(size_t) side].exchange (false))
                 {
-                    sides[(size_t) side].smoothed.fill (0.0f);
-                    sides[(size_t) side].hasLive = false;
+                    st.smoothed = {};
+                    st.hasLive = false;
+                    st.scopeL.fill (0.0f);
+                    st.scopeR.fill (0.0f);
                 }
 
                 auto& f = fifos[(size_t) side];
                 while (f.fifo.getNumReady() > 0)
                 {
+                    anyData = true;
                     int s1, n1, s2, n2;
                     f.fifo.prepareToRead (juce::jmin (f.fifo.getNumReady(), 4096), s1, n1, s2, n2);
                     for (int ch = 0; ch < 2; ++ch)
@@ -128,52 +131,82 @@ private:
                     }
                     f.fifo.finishedRead (n1 + n2);
 
-                    auto& st = sides[(size_t) side];
-                    st.core.process (scratch[0].data(), scratch[1].data(), n1 + n2,
-                                     [&] (const Grid& p, float mean) { onFrame (side, p, mean); });
+                    const int n = n1 + n2;
+                    for (int i = 0; i < n; ++i)
+                    {
+                        st.scopeL[(size_t) st.scopePos] = scratch[0][(size_t) i];
+                        st.scopeR[(size_t) st.scopePos] = scratch[1][(size_t) i];
+                        st.scopePos = (st.scopePos + 1) % kScopeSize;
+                    }
+                    st.core.process (scratch[0].data(), scratch[1].data(), n,
+                                     [&] (const BandSums& s, float mean) { onFrame (side, s, mean); });
                 }
             }
 
-            publish();
+            if (anyData || ++idlePublishes < 3)
+            {
+                if (anyData) idlePublishes = 0;
+                publish();
+            }
             wait (15);
         }
     }
 
-    void onFrame (int side, const Grid& p, float mean)
+    void onFrame (int side, const BandSums& s, float mean)
     {
         auto& st = sides[(size_t) side];
-        // One-pole smoothing in the power domain; hop = fftSize/2 = 4096 samples
-        const float hopSeconds = 4096.0f / (float) rate;
-        const float a = std::exp (-hopSeconds / liveTimeConstant.load());
-        for (size_t i = 0; i < p.size(); ++i)
-            st.smoothed[i] = st.hasLive ? a * st.smoothed[i] + (1.0f - a) * p[i] : p[i];
+        const float hopSeconds = (float) st.core.getHopSize() / (float) rate;
+        const float a = st.hasLive ? std::exp (-hopSeconds / liveTimeConstant.load()) : 0.0f;
+        auto blend = [a] (Grid& d, const Grid& x) { for (size_t i = 0; i < d.size(); ++i) d[i] = a * d[i] + (1.0f - a) * x[i]; };
+        blend (st.smoothed.pl, s.pl);
+        blend (st.smoothed.pr, s.pr);
+        blend (st.smoothed.cross, s.cross);
+        blend (st.smoothed.mid, s.mid);
+        blend (st.smoothed.side, s.side);
+        auto blendD = [a] (double& d, double x) { d = a * d + (1.0 - a) * x; };
+        blendD (st.smoothed.totPL, s.totPL);
+        blendD (st.smoothed.totPR, s.totPR);
+        blendD (st.smoothed.totCross, s.totCross);
+        blendD (st.smoothed.totMid, s.totMid);
+        blendD (st.smoothed.totSide, s.totSide);
         st.hasLive = true;
 
         if (side == A)
-            average.add (p, mean);
+            average.add (s, mean);
     }
 
     void publish()
     {
-        Snapshot s;
-        for (size_t i = 0; i < s.liveA.size(); ++i)
+        auto s = std::make_unique<Snapshot>();
+        s->hasLiveA = sides[0].hasLive;
+        s->hasLiveB = sides[1].hasLive;
+        if (s->hasLiveA) s->liveA = makeProfile (sides[0].smoothed);
+        if (s->hasLiveB) s->liveB = makeProfile (sides[1].smoothed);
+        s->hasAverageA = ! average.isEmpty();
+        if (s->hasAverageA) s->averageA = average.toProfile();
+        for (int side = 0; side < 2; ++side)
         {
-            s.liveA[i] = SpectrumCore::powerToDb (sides[0].smoothed[i]);
-            s.liveB[i] = SpectrumCore::powerToDb (sides[1].smoothed[i]);
+            // unroll the ring so the oldest sample comes first
+            const auto& st = sides[(size_t) side];
+            for (int i = 0; i < kScopeSize; ++i)
+            {
+                const int k = (st.scopePos + i) % kScopeSize;
+                s->scopeL[side][(size_t) i] = st.scopeL[(size_t) k];
+                s->scopeR[side][(size_t) i] = st.scopeR[(size_t) k];
+            }
         }
-        s.hasLiveA = sides[0].hasLive;
-        s.hasLiveB = sides[1].hasLive;
-        s.hasAverageA = ! average.isEmpty();
-        if (s.hasAverageA) average.toDb (s.averageA);
+        s->generation = ++generation;
 
         const juce::SpinLock::ScopedLockType sl (publishLock);
-        published = s;
+        published = *s;
     }
 
     std::array<SideFifo, 2> fifos;
     std::array<SideState, 2> sides;
     SpectrumAverage average;
     double rate = 0.0;
+    int idlePublishes = 0;
+    int64_t generation = 0;
 
     std::atomic<double> pendingRate { 0.0 };
     std::atomic<bool> resetAverageRequested { false };

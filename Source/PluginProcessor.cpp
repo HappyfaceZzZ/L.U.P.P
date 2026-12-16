@@ -30,6 +30,8 @@ LuppProcessor::LuppProcessor()
     bandLowParam   = params.getRawParameterValue (ParamIDs::bandLow);
     bandHighParam  = params.getRawParameterValue (ParamIDs::bandHigh);
     bandSlopeParam = params.getRawParameterValue (ParamIDs::bandSlope);
+    refModeParam   = params.getRawParameterValue (ParamIDs::refMode);
+    streamParam    = params.getRawParameterValue (ParamIDs::stream);
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout LuppProcessor::createLayout()
@@ -50,7 +52,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout LuppProcessor::createLayout(
                                                        AudioParameterFloatAttributes().withLabel ("LUFS")));
 
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::offset, 1 }, "Reference start",
-                                                       NormalisableRange<float> (0.0f, 600.0f, 0.01f), 0.0f,
+                                                       NormalisableRange<float> (-600.0f, 600.0f, 0.01f), 0.0f,
                                                        AudioParameterFloatAttributes().withLabel ("s")));
 
     // Band isolation (logarithmic frequency ranges)
@@ -71,6 +73,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout LuppProcessor::createLayout(
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::bandLow, 1 }, "Band low", logRange (20.0f, 20000.0f), 250.0f, hzAttributes));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::bandHigh, 1 }, "Band high", logRange (20.0f, 20000.0f), 2500.0f, hzAttributes));
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::bandSlope, 1 }, "Band slope", StringArray { "24 dB/oct", "48 dB/oct" }, 1));
+
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::refMode, 1 }, "Reference mode", StringArray { "Sync", "Loop" }, 0));
+
+    StringArray platforms { "Off" };
+    for (const auto& pl : kStreamingPlatforms) platforms.add (pl.name);
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::stream, 1 }, "Streaming preview", platforms, 0));
     return layout;
 }
 
@@ -85,6 +93,14 @@ void LuppProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     currentSampleRate.store (sampleRate);
     refBuffer.setSize (2, samplesPerBlock, false, true, false);
     jumpScratch.setSize (2, samplesPerBlock, false, true, false);
+    loopScratch.setSize (2, samplesPerBlock, false, true, false);
+    truePeakMix.prepare (sampleRate);
+    truePeakRef.prepare (sampleRate);
+    psrWindowMix.fill (0.0f);
+    psrWindowRef.fill (0.0f);
+    lastMixBlocks = lastRefBlocks = 0;
+    wasLooping = false;
+    wrapFadeRemaining = 0;
     library.prepareAudio (sampleRate, samplesPerBlock);
     band.prepare (sampleRate, samplesPerBlock);
     fadeLength = juce::jmax (16, (int) std::lround (sampleRate * 0.005));   // 5 ms
@@ -134,6 +150,15 @@ void LuppProcessor::computeTargetGains (float& mixDb, float& refDb) const
     const float mixLufs = meterMix.integrated();
     const float refLufs = library.activeIntegratedLufs();
     const float target  = targetParam->load();
+
+    // Streaming preview overrides matching: both sides get the platform's gain
+    if (const int platform = (int) streamParam->load(); platform > 0 && platform <= kNumStreamingPlatforms)
+    {
+        const auto& pl = kStreamingPlatforms[platform - 1];
+        mixDb = valid (mixLufs) ? streamingGainDb (pl, mixLufs, truePeakMix.maxDb()) : 0.0f;
+        refDb = valid (refLufs) ? streamingGainDb (pl, refLufs, library.activeTruePeakDb()) : 0.0f;
+        return;
+    }
 
     switch ((MatchMode) (int) matchParam->load())
     {
@@ -185,6 +210,8 @@ void LuppProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
     {
         meterMix.resetIntegrated();
         meterRef.resetIntegrated();
+        truePeakMix.resetMax();
+        truePeakRef.resetMax();
     }
 
 
@@ -193,6 +220,7 @@ void LuppProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
         // Only if the host lied in prepareToPlay
         refBuffer.setSize (2, numSamples, false, false, true);
         jumpScratch.setSize (2, numSamples, false, false, true);
+        loopScratch.setSize (2, numSamples, false, false, true);
     }
 
     // --- Host transport -------------------------------------------------------
@@ -209,57 +237,32 @@ void LuppProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
     hostPositionSeconds.store ((double) hostSample / getSampleRate());
 
     // --- Reference (B) --------------------------------------------------------
-    const double sr = getSampleRate();
-    const auto refStart = hostSample - (juce::int64) std::llround (offsetParam->load() * sr);
-
-    // Crossfade over 5 ms whenever the reference position jumps, starts or stops,
-    // so loops, locate and play/stop never click.
-    if (playing && ! wasPlaying)            { fadeFromValid = false; fadeRemaining = fadeLength; }
-    else if (! playing && wasPlaying)       { fadeFromValid = true; fadeFromPos = expectedRefStart; fadeRemaining = fadeLength; }
-    else if (playing && refStart != expectedRefStart) { fadeFromValid = true; fadeFromPos = expectedRefStart; fadeRemaining = fadeLength; }
-
     int playedId = 0;
-    if (playing)
-        playedId = library.readActive (refBuffer, refStart, numSamples);
-    else
-        refBuffer.clear (0, numSamples);
-
-    if (fadeRemaining > 0)
-    {
-        if (! (fadeFromValid && library.readAt (jumpScratch, fadeFromPos, numSamples)))
-            jumpScratch.clear (0, numSamples);
-
-        for (int ch = 0; ch < 2; ++ch)
-        {
-            auto* d = refBuffer.getWritePointer (ch);
-            const auto* old = jumpScratch.getReadPointer (ch);
-            for (int i = 0; i < numSamples; ++i)
-            {
-                const float w = juce::jlimit (0.0f, 1.0f, (float) (fadeLength - fadeRemaining + i) / (float) fadeLength);
-                d[i] = d[i] * w + old[i] * (1.0f - w);
-            }
-        }
-        fadeFromPos += numSamples;
-        fadeRemaining = juce::jmax (0, fadeRemaining - numSamples);
-    }
-
-    wasPlaying = playing;
-    expectedRefStart = refStart + numSamples;
-    refPositionSeconds.store (std::max<double> (0.0, (double) refStart / sr));
+    readReference (playing, hostSample, numSamples, playedId);
 
     // A different reference is now playing: its live meter and live spectrum start over
     if (playedId > 0 && playedId != lastPlayedId)
     {
         lastPlayedId = playedId;
         meterRef.reset();
+        truePeakRef.reset();
+        psrWindowRef.fill (0.0f);
+        lastRefBlocks = 0;
         analyser.resetLive (SpectrumAnalyser::B);
     }
     const bool refPlaying = playing && playedId > 0;
 
     // --- Metering (before matching gain, so matching never feeds back) --------
     meterMix.process (buffer.getArrayOfReadPointers(), 2, numSamples);
+    truePeakMix.process (buffer.getArrayOfReadPointers(), 2, numSamples);
     if (refPlaying)
+    {
         meterRef.process (refBuffer.getArrayOfReadPointers(), 2, numSamples);
+        truePeakRef.process (refBuffer.getArrayOfReadPointers(), 2, numSamples);
+    }
+    truePeakMixDb.store (truePeakMix.maxDb());
+    truePeakRefDb.store (truePeakRef.maxDb());
+    updateHistories (playing, hostSample, numSamples, refPlaying);
 
     // --- Spectrum (also before matching gain; the display normalises by loudness) --
     analyser.push (SpectrumAnalyser::A, buffer.getReadPointer (0), buffer.getReadPointer (1), numSamples);
@@ -320,6 +323,157 @@ void LuppProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
 }
 
 // ---------------------------------------------------------------------------
+// Reference playback: sync to the timeline, or loop a region of the reference
+// ---------------------------------------------------------------------------
+
+namespace
+{
+    juce::int64 positiveMod (juce::int64 a, juce::int64 m) { const auto r = a % m; return r < 0 ? r + m : r; }
+}
+
+void LuppProcessor::readReference (bool playing, juce::int64 hostSample, int numSamples, int& playedId)
+{
+    const double sr = getSampleRate();
+    const auto ls = library.activeLoopStart(), le = library.activeLoopEnd();
+    const bool looping = (RefMode) (int) refModeParam->load() == RefMode::Loop && le > ls + 64;
+    loopActive.store (looping);
+
+    if (looping && (! wasLooping || (playing && ! wasPlaying)))
+        loopAnchor = hostSample;              // the loop starts from its beginning
+    if (looping != wasLooping)
+        wrapFadeRemaining = 0;
+
+    const juce::int64 len = looping ? le - ls : 1;
+    const auto refStart = looping ? ls + positiveMod (hostSample - loopAnchor, len)
+                                  : hostSample - (juce::int64) std::llround (offsetParam->load() * sr);
+
+    // Crossfade over 5 ms whenever the reference position jumps, starts or stops,
+    // so loops, locate and play/stop never click.
+    if (playing && ! wasPlaying)            { fadeFromValid = false; fadeRemaining = fadeLength; }
+    else if (! playing && wasPlaying)       { fadeFromValid = true; fadeFromPos = expectedRefStart; fadeRemaining = fadeLength; }
+    else if (playing && refStart != expectedRefStart) { fadeFromValid = true; fadeFromPos = expectedRefStart; fadeRemaining = fadeLength; }
+
+    if (! playing)
+    {
+        refBuffer.clear (0, numSamples);
+    }
+    else if (! looping)
+    {
+        playedId = library.readActive (refBuffer, refStart, numSamples);
+    }
+    else
+    {
+        int off = 0;
+        auto pos = refStart;
+        bool first = true;
+        while (off < numSamples)
+        {
+            const int seg = (int) std::min<juce::int64> (numSamples - off, le - pos);
+            if (first) playedId = library.readActive (refBuffer, pos, seg, off);
+            else if (! library.readAt (refBuffer, pos, seg, off))
+                for (int ch = 0; ch < 2; ++ch) refBuffer.clear (ch, off, seg);
+            applyWrapFade (off, seg);
+            off += seg;
+            pos += seg;
+            first = false;
+            if (pos >= le)
+            {
+                // Seamless wrap: crossfade from what follows the loop end into the loop start
+                pos = ls;
+                wrapFadeRemaining = fadeLength;
+                wrapContPos = le;
+            }
+        }
+    }
+
+    if (fadeRemaining > 0)
+    {
+        if (! (fadeFromValid && library.readAt (jumpScratch, fadeFromPos, numSamples)))
+            jumpScratch.clear (0, numSamples);
+
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            auto* d = refBuffer.getWritePointer (ch);
+            const auto* old = jumpScratch.getReadPointer (ch);
+            for (int i = 0; i < numSamples; ++i)
+            {
+                const float w = juce::jlimit (0.0f, 1.0f, (float) (fadeLength - fadeRemaining + i) / (float) fadeLength);
+                d[i] = d[i] * w + old[i] * (1.0f - w);
+            }
+        }
+        fadeFromPos += numSamples;
+        fadeRemaining = juce::jmax (0, fadeRemaining - numSamples);
+    }
+
+    wasPlaying = playing;
+    wasLooping = looping;
+    expectedRefStart = looping ? ls + positiveMod (hostSample + numSamples - loopAnchor, len) : refStart + numSamples;
+    refPositionSeconds.store (std::max<double> (0.0, (double) refStart / sr));
+}
+
+void LuppProcessor::applyWrapFade (int offset, int count)
+{
+    const int n = juce::jmin (count, wrapFadeRemaining);
+    if (n <= 0)
+        return;
+
+    if (! library.readAt (loopScratch, wrapContPos, n))
+        loopScratch.clear (0, n);
+
+    for (int ch = 0; ch < 2; ++ch)
+    {
+        auto* d = refBuffer.getWritePointer (ch, offset);
+        const auto* cont = loopScratch.getReadPointer (ch);
+        for (int i = 0; i < n; ++i)
+        {
+            const float w = juce::jlimit (0.0f, 1.0f, (float) (fadeLength - wrapFadeRemaining + i) / (float) fadeLength);
+            d[i] = d[i] * w + cont[i] * (1.0f - w);
+        }
+    }
+    wrapContPos += n;
+    wrapFadeRemaining -= n;
+}
+
+void LuppProcessor::updateHistories (bool playing, juce::int64 hostSample, int numSamples, bool refPlaying)
+{
+    const double sr = getSampleRate();
+    auto psrFrom = [] (const std::array<float, 30>& w, float shortTerm)
+    {
+        const float pk = *std::max_element (w.begin(), w.end());
+        return (shortTerm > -69.9f && pk > 0.0f) ? TruePeakMeter::toDb (pk) - shortTerm : std::numeric_limits<float>::quiet_NaN();
+    };
+
+    while (lastMixBlocks < meterMix.subBlockCount())
+    {
+        ++lastMixBlocks;
+        psrWindowMix[(size_t) psrPosMix] = truePeakMix.takeWindowPeak();
+        psrPosMix = (psrPosMix + 1) % (int) psrWindowMix.size();
+        const float st = meterMix.shortTerm();
+        const float psr = psrFrom (psrWindowMix, st);
+        psrMix.store (psr);
+
+        if (playing)
+        {
+            const int slot = TimelineHistory::slotFor ((double) (hostSample + numSamples) / sr);
+            const float m = meterMix.momentary();
+            historyMix.write (slot, TimelineHistory::Momentary, m > -69.9f ? m : std::numeric_limits<float>::quiet_NaN());
+            historyMix.write (slot, TimelineHistory::ShortTerm, st > -69.9f ? st : std::numeric_limits<float>::quiet_NaN());
+            historyMix.write (slot, TimelineHistory::Psr, psr);
+            historyMix.write (slot, TimelineHistory::Peak, psrWindowMix[(size_t) ((psrPosMix + 29) % 30)]);
+        }
+    }
+
+    if (refPlaying)
+        while (lastRefBlocks < meterRef.subBlockCount())
+        {
+            ++lastRefBlocks;
+            psrWindowRef[(size_t) psrPosRef] = truePeakRef.takeWindowPeak();
+            psrPosRef = (psrPosRef + 1) % (int) psrWindowRef.size();
+            psrRef.store (psrFrom (psrWindowRef, meterRef.shortTerm()));
+        }
+}
+
+// ---------------------------------------------------------------------------
 // State
 // ---------------------------------------------------------------------------
 
@@ -332,20 +486,8 @@ void LuppProcessor::getStateInformation (juce::MemoryBlock& destData)
     int activeIndex = -1;
     for (size_t i = 0; i < entries.size(); ++i)
     {
-        const auto& e = entries[i];
-        juce::ValueTree t ("Reference");
-        t.setProperty ("path", e.file.getFullPathName(), nullptr);
-        t.setProperty ("lufs", e.hasLoudness() ? (double) e.integratedLufs : -1000.0, nullptr);
-        t.setProperty ("lra", (double) e.loudnessRange, nullptr);
-        t.setProperty ("peak", (double) e.samplePeakDb, nullptr);
-        t.setProperty ("length", e.lengthSeconds, nullptr);
-        t.setProperty ("modTime", e.fileModTime, nullptr);
-        t.setProperty ("visible", e.visible, nullptr);
-        t.setProperty ("corridor", e.inCorridor, nullptr);
-        if (! e.spectrumDb.empty())
-            t.setProperty ("spectrum", juce::MemoryBlock (e.spectrumDb.data(), e.spectrumDb.size() * sizeof (float)).toBase64Encoding(), nullptr);
-        refs.appendChild (t, nullptr);
-        if (e.id == library.getActiveId())
+        refs.appendChild (entries[i].toValueTree(), nullptr);
+        if (entries[i].id == library.getActiveId())
             activeIndex = (int) i;
     }
     refs.setProperty ("active", activeIndex, nullptr);
@@ -373,26 +515,7 @@ void LuppProcessor::setStateInformation (const void* data, int sizeInBytes)
 
     library.clear();
     for (const auto& t : refs)
-    {
-        ReferenceEntry e;
-        e.file = juce::File (t.getProperty ("path").toString());
-        const double lufs = t.getProperty ("lufs", -1000.0);
-        e.integratedLufs = lufs > -999.0 ? (float) lufs : std::numeric_limits<float>::quiet_NaN();
-        e.loudnessRange = (float) (double) t.getProperty ("lra", 0.0);
-        e.samplePeakDb = (float) (double) t.getProperty ("peak", -100.0);
-        e.lengthSeconds = t.getProperty ("length", 0.0);
-        e.fileModTime = (juce::int64) t.getProperty ("modTime", 0);
-        e.visible = t.getProperty ("visible", false);
-        e.inCorridor = t.getProperty ("corridor", true);
-        juce::MemoryBlock spec;
-        if (spec.fromBase64Encoding (t.getProperty ("spectrum").toString())
-            && spec.getSize() == sizeof (float) * (size_t) SpectrumCore::kGridSize)
-        {
-            e.spectrumDb.resize ((size_t) SpectrumCore::kGridSize);
-            std::memcpy (e.spectrumDb.data(), spec.getData(), spec.getSize());
-        }
-        library.restoreEntry (e);
-    }
+        library.restoreEntry (ReferenceEntry::fromValueTree (t));
 
     const int activeIndex = refs.getProperty ("active", -1);
     const auto entries = library.getEntries();

@@ -406,7 +406,14 @@ LuppEditor::LuppEditor (LuppProcessor& p)
       mixPanel (p.meterMix, false),
       refPanel (p.meterRef, true),
       refList (p.library),
-      analyserPanel (p)
+      viewData (p),
+      tabs (viewData),
+      spectrumPage (viewData),
+      playbackPage (viewData),
+      correlationPage (viewData),
+      stereoPage (viewData),
+      dynamicsPage (viewData),
+      loudnessPage (viewData)
 {
     setLookAndFeel (&lnf);
 
@@ -416,7 +423,11 @@ LuppEditor::LuppEditor (LuppProcessor& p)
     addAndMakeVisible (mixPanel);
     addAndMakeVisible (refPanel);
     addAndMakeVisible (refList);
-    addAndMakeVisible (analyserPanel);
+    addAndMakeVisible (tabs);
+    for (int i = 0; i < ViewSettings::kNumPages; ++i)
+        addChildComponent (pageFor (i));
+    tabs.onPageChange = [this] (int i) { showPage (i); };
+    showPage (viewData.view.page);
 
     // Monitor mode buttons
     const juce::StringArray monitorNames { "Stereo", "Mono", "L", "R", "Side" };
@@ -493,8 +504,8 @@ LuppEditor::LuppEditor (LuppProcessor& p)
 
     setWantsKeyboardFocus (true);
     setResizable (true, true);
-    setResizeLimits (980, 680, 2560, 1600);
-    setSize (1260, 840);
+    setResizeLimits (1000, 760, 2560, 1600);
+    setSize (1280, 900);
 
     timerCallback();   // correct state on the very first frame
     startTimerHz (30);
@@ -591,7 +602,10 @@ void LuppEditor::resized()
 
     auto meters = body.removeFromBottom (150);
     body.removeFromBottom (12);
-    analyserPanel.setBounds (body);
+    tabs.setBounds (body.removeFromTop (40));
+    body.removeFromTop (8);
+    for (int i = 0; i < ViewSettings::kNumPages; ++i)
+        pageFor (i)->setBounds (body);
 
     const int half = (meters.getWidth() - 12) / 2;
     mixPanel.setBounds (meters.removeFromLeft (half));
@@ -599,11 +613,34 @@ void LuppEditor::resized()
     refPanel.setBounds (meters);
 }
 
+juce::Component* LuppEditor::pageFor (int index)
+{
+    switch (index)
+    {
+        case ViewSettings::Playback:    return &playbackPage;
+        case ViewSettings::Correlation: return &correlationPage;
+        case ViewSettings::Stereo:      return &stereoPage;
+        case ViewSettings::Dynamics:    return &dynamicsPage;
+        case ViewSettings::Loudness:    return &loudnessPage;
+        default:                        return &spectrumPage;
+    }
+}
+
+void LuppEditor::showPage (int index)
+{
+    for (int i = 0; i < ViewSettings::kNumPages; ++i)
+        pageFor (i)->setVisible (i == index);
+    viewData.refresh();
+    if (index == ViewSettings::Spectrum) spectrumPage.update();
+    else if (auto* page = dynamic_cast<Page*> (pageFor (index))) page->update();
+    tabs.repaint();
+}
+
 bool LuppEditor::keyPressed (const juce::KeyPress& key)
 {
     if (key == juce::KeyPress::escapeKey)
     {
-        analyserPanel.setBandOff();
+        spectrumPage.setBandOff();
         return true;
     }
     const auto c = juce::CharacterFunctions::toLowerCase (key.getTextCharacter());
@@ -716,7 +753,9 @@ void LuppEditor::timerCallback()
 
     mixPanel.repaint();
     refPanel.repaint();
-    analyserPanel.update();
+    viewData.refresh();
+    if (viewData.view.page == ViewSettings::Spectrum) spectrumPage.update();
+    else if (auto* page = dynamic_cast<Page*> (pageFor (viewData.view.page))) page->update();
     repaint (statusBar);
 }
 

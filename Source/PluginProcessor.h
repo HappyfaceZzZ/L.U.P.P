@@ -6,6 +6,9 @@
 #include "dsp/LoudnessMeter.h"
 #include "dsp/SpectrumAnalyser.h"
 #include "dsp/BandIsolator.h"
+#include "dsp/TruePeak.h"
+#include "dsp/History.h"
+#include "dsp/StreamingTargets.h"
 
 namespace lupp
 {
@@ -22,10 +25,13 @@ namespace ParamIDs
     inline constexpr auto bandLow   = "bandLow";
     inline constexpr auto bandHigh  = "bandHigh";
     inline constexpr auto bandSlope = "bandSlope";
+    inline constexpr auto refMode   = "refMode";
+    inline constexpr auto stream    = "streamPreview";
 }
 
 enum class MonitorMode { Stereo = 0, Mono, Left, Right, Sides };
 enum class MatchMode   { Off = 0, RefToMix, MixToRef, Target, Quietest };
+enum class RefMode     { Sync = 0, Loop };
 
 class LuppProcessor : public juce::AudioProcessor
 {
@@ -66,8 +72,15 @@ public:
     LoudnessMeter meterRef;   // B, measured before any matching gain
 
     SpectrumAnalyser analyser;
+    TruePeakMeter truePeakMix, truePeakRef;
+    TimelineHistory historyMix;              // the mix on the project timeline
 
     void resetMeters()  { resetRequested.store (true); analyser.resetAverage(); }
+    void clearHistory() { historyMix.clear(); }
+
+    std::atomic<float> psrMix { std::numeric_limits<float>::quiet_NaN() }, psrRef { std::numeric_limits<float>::quiet_NaN() };
+    std::atomic<float> truePeakMixDb { -100.0f }, truePeakRefDb { -100.0f };
+    std::atomic<bool> loopActive { false };
     void toggleAB();
     void setParam (const char* id, float plainValue);   // message thread helper with host notification
 
@@ -83,7 +96,21 @@ private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     void computeTargetGains (float& mixDb, float& refDb) const;
 
-    juce::AudioBuffer<float> refBuffer, jumpScratch;
+    juce::AudioBuffer<float> refBuffer, jumpScratch, loopScratch;
+    void readReference (bool playing, juce::int64 hostSample, int numSamples, int& playedId);
+    void applyWrapFade (int offset, int count);
+    void updateHistories (bool playing, juce::int64 hostSample, int numSamples, bool refPlaying);
+
+    // Loop mode state (audio thread only)
+    bool wasLooping = false;
+    juce::int64 loopAnchor = 0;
+    int wrapFadeRemaining = 0;
+    juce::int64 wrapContPos = 0;
+
+    // PSR windows: true peak per 100 ms over the last 3 s
+    std::array<float, 30> psrWindowMix {}, psrWindowRef {};
+    int psrPosMix = 0, psrPosRef = 0;
+    int64_t lastMixBlocks = 0, lastRefBlocks = 0;
     BandIsolator band;
 
     // Transport-jump crossfade state (audio thread only)
@@ -106,6 +133,8 @@ private:
     std::atomic<float>* bandLowParam = nullptr;
     std::atomic<float>* bandHighParam = nullptr;
     std::atomic<float>* bandSlopeParam = nullptr;
+    std::atomic<float>* refModeParam = nullptr;
+    std::atomic<float>* streamParam = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LuppProcessor)
 };

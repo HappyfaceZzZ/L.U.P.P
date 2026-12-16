@@ -43,6 +43,7 @@ public:
         publishedMomentary.store (kSilence);
         publishedShortTerm.store (kSilence);
         publishedPeak.store (kSilence);
+        subBlocks.store (0);
     }
 
     // Resets integrated, LRA and max values but keeps the sliding windows running.
@@ -89,6 +90,9 @@ public:
     float maxMomentaryValue() const { return publishedMaxMomentary.load(); }
     float maxShortTermValue() const { return publishedMaxShortTerm.load(); }
     float samplePeakDb() const   { return publishedPeak.load(); }
+
+    // Number of finished 100 ms sub-blocks since prepare() (for timeline history)
+    int64_t subBlockCount() const { return subBlocks.load(); }
 
     static double energyToLufs (double e)  { return e > 0.0 ? -0.691 + 10.0 * std::log10 (e) : (double) kSilence; }
     static double lufsToEnergy (double l)  { return std::pow (10.0, (l + 0.691) / 10.0); }
@@ -193,6 +197,7 @@ private:
         }
 
         publishedPeak.store (peakLinear > 0.0f ? 20.0f * std::log10 (peakLinear) : kSilence);
+        subBlocks.store (subBlocks.load() + 1);
     }
 
     double averageOfLast (int n) const
@@ -275,6 +280,7 @@ private:
                        publishedIntegrated { kSilence }, publishedLra { 0.0f },
                        publishedMaxMomentary { kSilence }, publishedMaxShortTerm { kSilence },
                        publishedPeak { kSilence };
+    std::atomic<int64_t> subBlocks { 0 };
 };
 
 } // namespace lupp

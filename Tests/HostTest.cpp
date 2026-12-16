@@ -84,7 +84,7 @@ int main (int argc, char** argv)
     juce::StringArray names;
     for (auto* p : params) names.add (p->getName (64));
     std::printf ("  parameters: %s\n", names.joinIntoString (", ").toRawUTF8());
-    for (auto n : { "A/B", "Monitor", "Loudness match", "Target LUFS", "Reference start", "Band", "Band mode", "Band low", "Band high", "Band slope" })
+    for (auto n : { "A/B", "Monitor", "Loudness match", "Target LUFS", "Reference start", "Band", "Band mode", "Band low", "Band high", "Band slope", "Reference mode", "Streaming preview" })
         check (juce::String ("parameter exists: ") + n, names.contains (n));
 
     juce::Random rnd (7);

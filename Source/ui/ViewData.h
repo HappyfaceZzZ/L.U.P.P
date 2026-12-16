@@ -1,0 +1,77 @@
+#pragma once
+
+// One snapshot of everything the pages draw, refreshed once per GUI frame, plus
+// the view options that are shared between pages and saved with the project.
+
+#include <juce_gui_basics/juce_gui_basics.h>
+#include <map>
+#include <optional>
+#include "PluginProcessor.h"
+#include "ui/Theme.h"
+
+namespace lupp
+{
+
+struct ViewSettings
+{
+    enum Page { Playback = 0, Spectrum, Correlation, Stereo, Dynamics, Loudness, kNumPages };
+
+    int page = Spectrum;
+    bool split = false;        // spectrum: false = overlay
+    bool live = false;         // false = long-term average
+    float tilt = 4.5f;         // dB/octave around 1 kHz
+    int smoothing = 1;         // 0 = 1/12 oct, 1 = 1/6 oct, 2 = 1/3 oct
+    bool corridor = false;
+    bool levelMatch = true;    // normalise every curve to the same loudness
+    int speed = 1;             // live response: 0 fast, 1 medium, 2 slow
+    bool midSide = false;      // stereo page: mid/side spectra instead of width
+    bool showMixOnWaveform = true;
+
+    static ViewSettings load (const juce::ValueTree& state);
+    void save (juce::ValueTree& state) const;
+    float liveSeconds() const      { return speed == 0 ? 0.08f : speed == 1 ? 0.3f : 1.2f; }
+    float smoothingOctaves() const { return smoothing == 0 ? 1.0f / 12.0f : smoothing == 1 ? 1.0f / 6.0f : 1.0f / 3.0f; }
+};
+
+// Colours of the reference curves: active = magenta, up to three more visible ones
+std::map<int, juce::Colour> assignCurveColours (const std::vector<ReferenceEntry>& entries, int activeId);
+
+struct ViewData
+{
+    explicit ViewData (LuppProcessor& p);
+
+    void refresh();
+    void saveView()  { view.save (proc.params.state); proc.analyser.setLiveResponse (view.liveSeconds()); }
+
+    LuppProcessor& proc;
+    ViewSettings view;
+
+    SpectrumAnalyser::Snapshot snap;
+    std::vector<ReferenceEntry> entries;
+    int activeId = 0;
+    const ReferenceEntry* active = nullptr;     // points into entries
+    std::map<int, juce::Colour> colours;
+
+    float mixLufs = std::numeric_limits<float>::quiet_NaN();
+    bool playing = false, looping = false;
+    double hostPos = 0.0, refPos = 0.0, offset = 0.0;
+
+    // Level offset that shows a curve as if the track were at -14 LUFS (when level match is on)
+    float offsetFor (float lufs) const;
+    float mixOffset() const { return offsetFor (mixLufs); }
+
+    // Profile of the mix (live or average), or nullptr
+    const Profile* mixProfile() const;
+    // Profile of a reference: live for the active one in live mode, otherwise long-term
+    const Profile* refProfile (const ReferenceEntry& e) const;
+    const Profile* activeRefProfile() const { return active != nullptr ? refProfile (*active) : nullptr; }
+
+    // B vs A in dB inside a frequency range (power average, level matched, no tilt)
+    std::optional<float> bandDifferenceDb (float loHz, float hiHz) const;
+
+    // Map of reference time (seconds in the file) to project time and back (Sync mode)
+    double refToProject (double refSeconds) const { return refSeconds + offset; }
+    double projectToRef (double projectSeconds) const { return projectSeconds - offset; }
+};
+
+} // namespace lupp

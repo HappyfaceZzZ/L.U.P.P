@@ -4,7 +4,30 @@ Ett referens- och A/B-plugin för mix och mastring. Lägg det sist på master-bu
 
 Färgerna är linsens färgfel: **cyan = A (mix)**, **magenta = B (referens)**.
 
-## Status: etapp 1 + spektrumanalysator
+## Sidor
+
+Analysytan har sex flikar. Bandisoleringen (dra i en frekvensgraf) fungerar på alla frekvenssidor, och A är alltid cyan och B magenta.
+
+| Flik | Vad den visar |
+|---|---|
+| **Playback** | Vågform för referensen med mixens toppar ovanpå, fyra cue-punkter, loopregion, zoom och short-term-loudness för A och B under vågformen |
+| **Spectrum** | Spektrumet i Pro-Q-stil: överlagrat eller separat, snitt eller live, korridor, B vs A |
+| **Correlation** | Faskorrelation per band för A och B (rött där mixen är ur fas), korrelation för hela signalen, förlust vid mononedmixning och svagaste bandet |
+| **Stereo Image** | Spectral pan (vänster/höger per band), stereobredd per band eller mid/side-spektrum, vektorskop för A och B |
+| **Dynamics** | PSR över tid för A och B, banddynamik (hur mycket varje band rör sig, lägre = mer komprimerat), PSR/PLR/LRA |
+| **Loudness** | Short-term och momentary över tid för A och B mot målnivån, tabell med integrated/max/LRA/true peak/PLR, streamingnormalisering för 8 tjänster med förhandslyssning |
+
+### Playback
+- **Sync:** referensen följer projektets tidslinje. Ett klick i vågformen flyttar referensen så att den punkten spelas där DAW:en står nu
+- **Loop:** referensen loopar sin loopregion så länge DAW:en spelar. Loopen är sömlös (5 ms crossfade vid varje varv)
+- **Cue 1–4:** ett klick hoppar dit, Shift-klick sätter cue-punkten vid spelhuvudet och Alt-klick tar bort den. Cue-punkterna kan också dras i vågformen. **Loop 1-2** loopar mellan cue 1 och 2
+- **Shift + dra** i vågformen skapar en loopregion. **Högerklick** öppnar en meny, **scrollhjulet** zoomar och **Shift + scroll** bläddrar
+- Startpunkten kan vara negativ, för referenser som ska börja före projektets start
+
+### Streamingnormalisering
+Spotifys regler kommer från Spotify själva: −14 LUFS, höjning bara upp till 1 dB under full skala, och Loud-läget −11 LUFS med limiter. Apple Music (−16), YouTube (−14, sänker bara), TIDAL, Amazon Music och Deezer är observerade värden och märks med ~. Klicka på en rad för att lyssna på A och B med den tjänstens nivåjustering. Den ersätter då loudness-matchningen.
+
+## Status
 
 - [x] Upp till 16 referenser, dra och släpp in i pluginet (WAV, AIFF, FLAC, MP3, OGG, plus det Windows Media kan läsa)
 - [x] Referenserna synkas med DAW:ens transport, med valbar startpunkt och knappen "Align to playhead"
@@ -47,12 +70,14 @@ Färgerna är linsens färgfel: **cyan = A (mix)**, **magenta = B (referens)**.
 - [x] Hopp i tidslinjen (loop, klick i linjalen) och play/stopp: 5 ms crossfade från den gamla positionen
 - [x] Bandet på/av och byte mellan Solo och Mute
 
-## Kommande etapper
+## Kommande
 
-2. True peak (4x översampling), loudness-historikgraf och en separat differenskurva (referens minus mix)
-3. Korrelation per band, Spectral Pan, mid/side-spektrum och PSR
-4. Filterbank med egna presets och klickbara/svepbara band, samt cue/loop-punkter per referens
-5. Blindtest, förhandslyssning med streamingnormalisering (Spotify/Apple/YouTube), codec-förhandslyssning (MP3/AAC), auto-linjering av egna mixversioner, anteckningar och helskärm
+- Blindtest (slumpad A/B med gissning)
+- Codec-förhandslyssning (MP3/AAC)
+- Automatisk linjering av egna mixversioner
+- Anteckningar per referens och cue-punkt
+- Sparade bandpresets
+- Helskärm
 
 ## Bygga på Windows
 
@@ -88,6 +113,7 @@ build\LuppHostTest_artefacts\Release\LuppHostTest.exe "build\LUPP_artefacts\Rele
 ```
 
 - `LoudnessTest` kör EBU Tech 3341/3342-fallen (integrated med gating, LRA) i 44,1, 48 och 96 kHz.
+- `RobustnessTest` testar också true peak (inter-sample-toppar vid 44,1–192 kHz), stereoanalysen (identisk, inverterad, okorrelerad och enkanalig signal), banddynamik, Spotifys normaliseringsregler (deras eget exempel), loopläget (sampel-exakt och klickfritt), cue-punkter, negativ startpunkt och tidslinjehistorik/PSR, både live och offline.
 - `RobustnessTest` testar exakt synk (sampel för sampel mot referensfilen), att alla övergångar är klickfria (hopp, play/stopp, referensbyte, A/B, bandet), bandfiltrens dämpning, referenslistans gränsfall (fler än 16 filer, dubbletter, mono, trasiga och saknade filer, tysta filer), byte av samplerate, alla matchningslägen, udda värdar (för stora block, block på 1 sampel, ingen transport, skräp-state) och ett stresstest med flera trådar.
 - `LuppHostTest` laddar den färdiga `.vst3`-filen på samma sätt som en DAW och kontrollerar 5 samplerates × 6 blockstorlekar, slumpade blockstorlekar, 2000 slumpade parameterändringar under uppspelning, parametrarnas text, att state sparas och läses in igen, att offline-rendering är bit-exakt, prepare/release-cykler och 8 instanser samtidigt.
 - Alla tester körs också med AddressSanitizer/UBSan och ThreadSanitizer (minnes-, odefinierat beteende- och trådfel).
@@ -112,6 +138,13 @@ Source/
   dsp/SpectrumCore.h    FFT till logaritmiskt frekvensrutnät, långtidssnitt
   dsp/SpectrumAnalyser.h  live-analys för A/B i egen tråd (lock-free FIFO från ljudtråden)
   dsp/BandIsolator.h    solo/mute av ett frekvensband (Linkwitz-Riley)
+  dsp/TruePeak.h        true peak med 4x översampling
+  dsp/History.h         loudness/PSR/toppar på projektets tidslinje (lock-free)
+  dsp/StreamingTargets.h  streamingtjänsternas normalisering
+  ui/ViewData.*         gemensam data för alla sidor, vyinställningar
+  ui/BandController.*   bandisolering på alla frekvensgrafer
+  ui/GraphUtils.h       ritfunktioner för grafer
+  ui/Pages.*            flikrad, Playback, Correlation, Stereo Image, Dynamics, Loudness
   ui/AnalyserPanel.*    spektrumvyn
   ui/Theme.h            färger, typsnitt, LookAndFeel
 Scripts/                REAPER-script

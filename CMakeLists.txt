@@ -42,7 +42,10 @@ target_sources(LUPP PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
     Source/ReferenceLibrary.cpp
-    Source/ui/AnalyserPanel.cpp)
+    Source/ui/AnalyserPanel.cpp
+    Source/ui/ViewData.cpp
+    Source/ui/BandController.cpp
+    Source/ui/Pages.cpp)
 
 target_include_directories(LUPP PRIVATE Source)
 

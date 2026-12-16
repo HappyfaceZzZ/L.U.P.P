@@ -4,6 +4,7 @@
 #include "PluginProcessor.h"
 #include "ui/Theme.h"
 #include "ui/AnalyserPanel.h"
+#include "ui/Pages.h"
 #include <map>
 
 namespace lupp
@@ -106,7 +107,17 @@ private:
     ABSwitch abSwitch;
     MeterPanel mixPanel, refPanel;
     ReferenceList refList;
-    AnalyserPanel analyserPanel;
+
+    ViewData viewData;
+    PageTabs tabs;
+    AnalyserPanel spectrumPage;
+    PlaybackPage playbackPage;
+    CorrelationPage correlationPage;
+    StereoPage stereoPage;
+    DynamicsPage dynamicsPage;
+    LoudnessPage loudnessPage;
+    juce::Component* pageFor (int index);
+    void showPage (int index);
 
     juce::TextButton addButton { "Add..." };
     juce::TextButton resetButton { "Reset meters" };

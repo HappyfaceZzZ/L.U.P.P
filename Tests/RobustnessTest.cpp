@@ -140,6 +140,14 @@ namespace
         return 10.0 * std::log10 (std::max (1e-20, s / (double) (to - from)));
     }
 
+    float graph1k (const Grid& g)
+    {
+        int best = 0;
+        for (int i = 0; i < kSpectrumGridSize; ++i)
+            if (std::abs (SpectrumCore::gridFrequency (i) - 1000.0f) < std::abs (SpectrumCore::gridFrequency (best) - 1000.0f)) best = i;
+        return g[(size_t) best];
+    }
+
     std::function<float (juce::int64)> sine (double hz, float amp, double rate = 48000.0)
     {
         return [=] (juce::int64 t) { return amp * (float) std::sin (2.0 * juce::MathConstants<double>::pi * hz * (double) t / rate); };
@@ -494,6 +502,15 @@ static void testThreadStress()
             case 5: rig.proc->getStateInformation (state); break;
             case 6: rig.proc->resetMeters(); break;
         }
+        if (rnd.nextInt (10) == 0 && ! entries.empty())
+        {
+            const int id = entries[(size_t) rnd.nextInt ((int) entries.size())].id;
+            rig.proc->library.setLoop (id, rnd.nextFloat() * 1.5, 0.3 + rnd.nextFloat() * 2.5);
+            rig.proc->library.setCue (id, rnd.nextInt (4), rnd.nextFloat() * 3.0);
+            setParam (*rig.proc, ParamIDs::refMode, rnd.nextBool() ? 1.0f : 0.0f);
+            setParam (*rig.proc, ParamIDs::stream, (float) rnd.nextInt (kNumStreamingPlatforms + 1));
+        }
+        if (rnd.nextInt (40) == 0) rig.proc->clearHistory();
         juce::Thread::sleep (rnd.nextInt (5));
     }
     stop = true;
@@ -501,6 +518,190 @@ static void testThreadStress()
     std::printf ("audio blocks processed: %d\n", blocksDone.load());
     expectTrue ("no NaN/inf under stress", allFinite.load());
     expectTrue ("audio thread kept running", blocksDone.load() > 100);
+}
+
+
+static void testTruePeak()
+{
+    std::printf ("\n--- true peak ---\n");
+    const double pi = juce::MathConstants<double>::pi;
+    for (double fs : { 44100.0, 48000.0, 96000.0, 192000.0 })
+    {
+        // fs/4 sine at 45 degrees: every sample lands at +-0.707, the real peak is 1.0
+        std::vector<float> l ((size_t) fs), r ((size_t) fs);
+        for (size_t i = 0; i < l.size(); ++i)
+            l[i] = r[i] = (float) std::sin (2.0 * pi * 0.25 * (double) i + pi / 4.0);
+        const float* ch[] = { l.data(), r.data() };
+        const float tp = TruePeakMeter::measureDb (ch, 2, (int) l.size(), fs);
+        expect (juce::String ("fs/4 sine (sample peak -3 dB) true peak @ " + juce::String ((int) fs)).toRawUTF8(), tp, 0.0, 0.5);
+    }
+    {
+        std::vector<float> l (48000);
+        for (size_t i = 0; i < l.size(); ++i) l[i] = 0.5f * (float) std::sin (2.0 * pi * 997.0 * (double) i / 48000.0 + 0.3);
+        const float* ch[] = { l.data(), l.data() };
+        expect ("997 Hz sine at -6.02 dBFS", TruePeakMeter::measureDb (ch, 2, 48000, 48000.0), -6.02, 0.1);
+    }
+}
+
+static void testStereoProfile()
+{
+    std::printf ("\n--- stereo / phase analysis ---\n");
+    auto analyse = [] (std::function<std::pair<float, float> (int)> gen)
+    {
+        SpectrumCore core; core.prepare (48000.0);
+        SpectrumAverage avg;
+        std::vector<float> l (4096), r (4096);
+        int t = 0;
+        for (int b = 0; b < 60; ++b)
+        {
+            for (int i = 0; i < 4096; ++i, ++t) { auto [a, c] = gen (t); l[(size_t) i] = a; r[(size_t) i] = c; }
+            core.process (l.data(), r.data(), 4096, [&] (const BandSums& s, float m) { avg.add (s, m); });
+        }
+        return avg.toProfile();
+    };
+    juce::Random rnd (5);
+    auto noise = [&rnd] { return rnd.nextFloat() * 2.0f - 1.0f; };
+
+    auto mono = analyse ([&] (int) { const float v = 0.3f * noise(); return std::make_pair (v, v); });
+    expect ("identical L/R: correlation", mono.corrTotal, 1.0, 0.01);
+    expect ("identical L/R: side energy", mono.widthTotal, 0.0, 0.01);
+    expect ("identical L/R: mono fold-down loss (dB)", mono.monoLossDb, 0.0, 0.05);
+    expect ("identical L/R: balance", mono.panTotal, 0.0, 0.01);
+
+    auto inverted = analyse ([&] (int) { const float v = 0.3f * noise(); return std::make_pair (v, -v); });
+    expect ("inverted L/R: correlation", inverted.corrTotal, -1.0, 0.01);
+    expect ("inverted L/R: side energy", inverted.widthTotal, 1.0, 0.01);
+
+    auto wide = analyse ([&] (int) { return std::make_pair (0.3f * noise(), 0.3f * noise()); });
+    expect ("unrelated L/R: correlation", wide.corrTotal, 0.0, 0.05);
+    expect ("unrelated L/R: side energy", wide.widthTotal, 0.5, 0.03);
+    expect ("unrelated L/R: mono fold-down loss (dB)", wide.monoLossDb, -3.01, 0.2);
+
+    auto left = analyse ([&] (int) { return std::make_pair (0.3f * noise(), 0.0f); });
+    expect ("left only: balance", left.panTotal, -1.0, 0.01);
+    expect ("left only: pan at 1 kHz", graph1k (left.pan), -1.0, 0.01);
+
+    // band dynamics: steady noise varies little, noise switching 12 dB every second varies a lot
+    auto steady = analyse ([&] (int) { const float v = 0.3f * noise(); return std::make_pair (v, v); });
+    auto pumping = analyse ([&] (int t) { const float g = ((t / 48000) % 2) ? 0.3f : 0.075f; const float v = g * noise(); return std::make_pair (v, v); });
+    expectBelow ("steady noise: band dynamics at 1 kHz below 2 dB", graph1k (steady.dynDb), 2.0);
+    expect ("12 dB level jumps: band dynamics at 1 kHz ~6 dB", graph1k (pumping.dynDb), 6.0, 1.0);
+}
+
+static void testStreaming()
+{
+    std::printf ("\n--- streaming normalisation rules ---\n");
+    const auto& spotify = kStreamingPlatforms[0];
+    const auto& loud = kStreamingPlatforms[1];
+    const auto& youtube = kStreamingPlatforms[4];
+    expect ("Spotify: -8 LUFS is turned down 6 dB", streamingGainDb (spotify, -8.0f, -0.1f), -6.0, 0.001);
+    expect ("Spotify: -20 LUFS / -5 dBTP is lifted only to -16 (Spotify's own example)", streamingGainDb (spotify, -20.0f, -5.0f), 4.0, 0.001);
+    expect ("Spotify Loud: -20 LUFS is lifted to -11 (limiter)", streamingGainDb (loud, -20.0f, -5.0f), 9.0, 0.001);
+    expect ("YouTube: never turns up", streamingGainDb (youtube, -20.0f, -10.0f), 0.0, 0.001);
+    expect ("YouTube: -9 LUFS is turned down 5 dB", streamingGainDb (youtube, -9.0f, 0.0f), -5.0, 0.001);
+    expect ("unknown loudness gives no gain", streamingGainDb (spotify, std::numeric_limits<float>::quiet_NaN(), 0.0f), 0.0, 0.0);
+
+    // In the processor: Spotify preview turns a -8 LUFS mix down by 6 dB
+    Rig rig;
+    rig.run (48000 * 6 / 512, sine (1000.0, std::pow (10.0f, -8.0f / 20.0f)));
+    setParam (*rig.proc, ParamIDs::stream, 1.0f);
+    rig.run (1, nullptr);
+    expect ("processor: Spotify preview gain on the mix", rig.proc->appliedMixGainDb.load(), -14.0 - rig.proc->meterMix.integrated(), 0.05);
+}
+
+static void testLoopAndCues()
+{
+    std::printf ("\n--- loop mode, cues, negative offset ---\n");
+    auto file = writeWav ("ramp_loop.wav", 48000.0, 2, 48000 * 4, [] (int, int i) { return (float) ((i % 4999) - 2499) / 5000.0f; });
+    auto expected = [] (juce::int64 pos) { return (float) ((pos % 4999) - 2499) / 5000.0f; };
+
+    Rig rig (48000.0, 512, true);
+    rig.proc->library.addFiles ({ file.getFullPathName() });
+    expectTrue ("reference loads", waitFor ([&] { return rig.proc->library.isActiveLoaded(); }));
+    const int id = rig.proc->library.getActiveId();
+
+    // Negative offset: the reference started 1 s before the project start
+    setParam (*rig.proc, ParamIDs::offset, -1.0f);
+    rig.ph.time = 0;
+    std::vector<float> out;
+    rig.run (4, nullptr, &out);
+    double worst = 0.0;
+    for (size_t i = 512; i < out.size(); ++i) worst = std::max (worst, (double) std::abs (out[i] - expected (48000 + (juce::int64) i)));
+    expectBelow ("offset -1 s: project 0 plays reference 1 s", worst, 1.0e-5);
+
+    // Loop 1.0 - 1.5 s
+    rig.proc->library.setLoop (id, 1.0, 1.5);
+    setParam (*rig.proc, ParamIDs::refMode, 1.0f);
+    rig.ph.playing = false; rig.run (1, nullptr); rig.ph.playing = true;
+    rig.ph.time = 48000 * 10;
+    out.clear();
+    rig.run (48000 * 2 / 512, nullptr, &out);
+    expectTrue ("loop mode active", rig.proc->loopActive.load());
+    const juce::int64 ls = 48000, len = 24000;
+    const int fade = 240;
+    worst = 0.0;
+    for (size_t i = 0; i < out.size(); ++i)
+    {
+        const auto k = (juce::int64) i % len;
+        if (i < 512 || k < fade) continue;           // start fade and the 5 ms after each wrap
+        worst = std::max (worst, (double) std::abs (out[i] - expected (ls + k)));
+    }
+    expectBelow ("loop plays 1.0-1.5 s over and over, sample exact", worst, 1.0e-5);
+
+    // Seamless wrap with a continuous sine reference
+    auto sineFile = sineWav ("loop_sine.wav", 48000.0, 4.0, 100.0, 0.5f);
+    rig.proc->library.addFiles ({ sineFile.getFullPathName() });
+    const auto entries = rig.proc->library.getEntries();
+    rig.proc->library.setActive (entries[1].id);
+    waitFor ([&] { rig.run (1, nullptr); return rig.proc->library.isActiveLoaded(); });
+    rig.proc->library.setLoop (entries[1].id, 1.0, 1.37);   // deliberately not a whole number of periods
+    out.clear();
+    rig.run (48000 * 2 / 512, nullptr, &out);
+    expectBelow ("loop wrap is click-free", maxStep (out, 1024), 0.03);
+
+    // Cues are clamped and kept with the project
+    rig.proc->library.setCue (entries[1].id, 0, 1.25);
+    rig.proc->library.setCue (entries[1].id, 3, 99.0);
+    juce::MemoryBlock state;
+    rig.proc->getStateInformation (state);
+    LuppProcessor restored;
+    restored.setStateInformation (state.getData(), (int) state.getSize());
+    const auto re = restored.library.getEntries();
+    expect ("cue 1 restored", re.size() > 1 ? re[1].cues[0] : -1.0, 1.25, 1e-9);
+    expect ("cue past the end is clamped to the length", re.size() > 1 ? re[1].cues[3] : -1.0, 4.0, 1e-6);
+    expect ("loop start restored", re.size() > 1 ? re[1].loopStart : -1.0, 1.0, 1e-9);
+    expect ("loop end restored", re.size() > 1 ? re[1].loopEnd : -1.0, 1.37, 1e-9);
+    expect ("reference mode restored", restored.params.getRawParameterValue (ParamIDs::refMode)->load(), 1.0, 0.0);
+}
+
+static void testHistories()
+{
+    std::printf ("\n--- timeline history and PSR ---\n");
+    Rig rig;
+    rig.proc->clearHistory();
+    rig.ph.time = 48000 * 5;   // start at 5 s in the project
+    rig.run (48000 * 4 / 512, sine (1000.0, std::pow (10.0f, -20.0f / 20.0f)));
+    const auto& h = rig.proc->historyMix;
+    expectTrue ("nothing written before playback started", std::isnan (h.read (TimelineHistory::slotFor (2.0), TimelineHistory::ShortTerm)));
+    expect ("short-term at 8.5 s in the project", h.read (TimelineHistory::slotFor (8.5), TimelineHistory::ShortTerm), -20.0, 0.2);
+    expect ("PSR of a steady sine is ~0 dB", h.read (TimelineHistory::slotFor (8.5), TimelineHistory::Psr), 0.0, 0.3);
+    expect ("live PSR", rig.proc->psrMix.load(), 0.0, 0.3);
+    expect ("true peak of the mix", rig.proc->truePeakMixDb.load(), -20.0, 0.1);
+
+    // Offline analysis of a reference gives the same numbers
+    auto file = sineWav ("hist_ref.wav", 44100.0, 6.0, 1000.0, std::pow (10.0f, -12.0f / 20.0f));
+    juce::AudioFormatManager fm; fm.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader (fm.createReaderFor (file));
+    juce::AudioBuffer<float> buf (2, (int) reader->lengthInSamples + 64);
+    buf.clear();
+    reader->read (&buf, 0, (int) reader->lengthInSamples, 0, true, true);
+    ReferenceEntry e;
+    ReferenceLibrary::analyse (buf, (int) reader->lengthInSamples, reader->sampleRate, e);
+    expect ("offline: history has one value per 100 ms", e.shortTermHistory ? (double) e.shortTermHistory->size() : 0.0, 60, 1);
+    expect ("offline: short-term at 4 s", e.shortTermHistory ? (*e.shortTermHistory)[40] : 0.0f, -12.0, 0.2);
+    expect ("offline: PSR at 4 s", e.psrHistory ? (*e.psrHistory)[40] : 99.0f, 0.0, 0.3);
+    expect ("offline: true peak", e.truePeakDb, -12.0, 0.1);
+    expectTrue ("offline: waveform overview", e.overview != nullptr && e.overview->maximum.size() >= 590);
 }
 
 int main()
@@ -514,6 +715,11 @@ int main()
     testSampleRateChange();
     testMatchModes();
     testOddHosts();
+    testTruePeak();
+    testStereoProfile();
+    testStreaming();
+    testLoopAndCues();
+    testHistories();
     testThreadStress();
 
     tmpDir.deleteRecursively();
