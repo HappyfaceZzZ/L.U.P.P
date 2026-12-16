@@ -154,14 +154,21 @@ int main (int argc, char** argv)
     setParam (proc, ParamIDs::stream, 0.0f);
     shoot ("10_help", ViewSettings::Compare, {}, [] (juce::AudioProcessorEditor& e) { e.keyPressed (juce::KeyPress ('h', juce::ModifierKeys(), 'h')); });
 
+    // The blind test is rendered inside the editor, so it gets the L.U.P.P look and fonts
+    // (a free-standing panel would fall back to the default LookAndFeel and system font)
+    shoot ("11_blind", ViewSettings::Compare, {}, [] (juce::AudioProcessorEditor& e)
     {
-        BlindTestPanel blind (proc);
-        blind.setSize (900, 640);
-        blind.start();
-        blind.choose (true);
-        blind.choose (false);
-        save (blind.createComponentSnapshot (blind.getLocalBounds(), true, 2.0f), outDir.getChildFile ("11_blind.png"));
-        blind.stop();
-    }
+        for (auto* child : e.getChildren())                   // same path as clicking "Blind test"
+            if (auto* b = dynamic_cast<juce::TextButton*> (child); b != nullptr && b->getButtonText() == "Blind test" && b->onClick)
+                b->onClick();
+        for (auto* child : e.getChildren())
+        {
+            if (auto* blind = dynamic_cast<BlindTestPanel*> (child); blind != nullptr && blind->isRunning())
+            {
+                blind->choose (true);
+                blind->choose (false);
+            }
+        }
+    });
     return 0;
 }

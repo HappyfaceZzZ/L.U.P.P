@@ -13,8 +13,12 @@ BlindTestPanel::BlindTestPanel (LuppProcessor& p) : proc (p)
 {
     for (auto* b : { &preferX, &preferY, &stopButton, &againButton, &closeButton })
         addChildComponent (b);
-    preferX.setColour (juce::TextButton::buttonColourId, panelHi.brighter (0.1f));
-    preferY.setColour (juce::TextButton::buttonColourId, panelHi.brighter (0.1f));
+    // The choice keys sit on the dark screen, so they use screen text instead of the key cap's ink
+    for (auto* b : { &preferX, &preferY })
+    {
+        b->setColour (juce::TextButton::buttonColourId, panelHi.brighter (0.1f));
+        b->setColour (juce::TextButton::textColourOffId, text);
+    }
     preferX.onClick = [this] { choose (false); };
     preferY.onClick = [this] { choose (true); };
     stopButton.onClick = [this] { stop(); };
