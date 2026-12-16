@@ -377,9 +377,9 @@ void AnalyserPanel::drawHover (juce::Graphics& g, juce::Rectangle<float> a, bool
     if (box.getRight() > a.getRight() - 4.0f) box.setX (x - 12.0f - w);
 
     g.setColour (panel.withAlpha (0.94f));
-    g.fillRoundedRectangle (box, 6.0f);
+    g.fillRoundedRectangle (box, radius);
     g.setColour (outline);
-    g.drawRoundedRectangle (box, 6.0f, 1.0f);
+    g.drawRoundedRectangle (box, radius, 1.0f);
     g.setFont (mono (12.0f, true));
     for (int i = 0; i < lines.size(); ++i)
     {

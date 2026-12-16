@@ -75,9 +75,8 @@ inline YMap linearY (juce::Rectangle<float> a, float lo, float hi)
 
 inline void background (juce::Graphics& g, juce::Rectangle<float> a)
 {
-    g.setGradientFill (juce::ColourGradient (theme::background.brighter (0.04f), a.getX(), a.getY(),
-                                             theme::background, a.getX(), a.getBottom(), false));
-    g.fillRoundedRectangle (a, 6.0f);
+    g.setColour (theme::background);
+    g.fillRoundedRectangle (a, theme::radius);
 }
 
 inline void freqGrid (juce::Graphics& g, juce::Rectangle<float> a, bool labels = true)
@@ -91,7 +90,7 @@ inline void freqGrid (juce::Graphics& g, juce::Rectangle<float> a, bool labels =
             g.drawVerticalLine ((int) xForFreq (f, a), a.getY(), a.getBottom());
         }
     if (! labels) return;
-    g.setFont (theme::font (10.5f));
+    g.setFont (theme::mono (10.0f));
     g.setColour (theme::textFaint.brighter (0.3f));
     for (float f : { 50.0f, 100.0f, 200.0f, 500.0f, 1000.0f, 2000.0f, 5000.0f, 10000.0f })
     {
@@ -105,7 +104,7 @@ inline void freqGrid (juce::Graphics& g, juce::Rectangle<float> a, bool labels =
 inline void valueLines (juce::Graphics& g, juce::Rectangle<float> a, const YMap& y,
                         std::initializer_list<std::pair<float, const char*>> lines, float emphasise = std::numeric_limits<float>::quiet_NaN())
 {
-    g.setFont (theme::font (10.5f));
+    g.setFont (theme::mono (10.0f));
     for (auto& [v, label] : lines)
     {
         const float yy = y (v);
@@ -141,8 +140,7 @@ inline void curve (juce::Graphics& g, const Grid& values, juce::Rectangle<float>
         fill.lineTo (a.getRight(), base);
         fill.lineTo (a.getX(), base);
         fill.closeSubPath();
-        g.setGradientFill (juce::ColourGradient (c.withAlpha (fillAlpha), a.getX(), a.getY() + a.getHeight() * 0.25f,
-                                                 c.withAlpha (fillAlpha * 0.08f), a.getX(), a.getBottom(), false));
+        g.setColour (c.withAlpha (fillAlpha * 0.55f));   // flat fill, no gradients
         g.fillPath (fill);
     }
     g.setColour (c);
@@ -165,7 +163,7 @@ inline void timeGrid (juce::Graphics& g, juce::Rectangle<float> a, double t0, do
     double step = 1.0;
     for (double s : { 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0 })
         if (span / s <= 12.0) { step = s; break; }
-    g.setFont (theme::font (10.5f));
+    g.setFont (theme::mono (10.0f));
     for (double t = std::ceil (t0 / step) * step; t <= t1; t += step)
     {
         const float x = a.getX() + a.getWidth() * (float) ((t - t0) / span);

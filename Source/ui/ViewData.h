@@ -34,7 +34,7 @@ struct ViewSettings
     float smoothingOctaves() const { return smoothing == 0 ? 1.0f / 12.0f : smoothing == 1 ? 1.0f / 6.0f : 1.0f / 3.0f; }
 };
 
-// Colours of the reference curves: active = magenta, up to three more visible ones
+// Colours of the reference curves: active = orange, up to three more visible ones
 std::map<int, juce::Colour> assignCurveColours (const std::vector<ReferenceEntry>& entries, int activeId);
 
 // The mix's spectrum/stereo profile frozen at one moment, for before/after comparisons

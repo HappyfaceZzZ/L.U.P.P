@@ -8,7 +8,7 @@ using namespace theme;
 
 namespace
 {
-    const juce::Colour cueColours[] = { juce::Colour (0xffffd23f), juce::Colour (0xff3ecf8e), juce::Colour (0xff9b7bff), juce::Colour (0xffe6ebf1) };
+    const juce::Colour cueColours[] = { juce::Colour (0xfff2c14e), juce::Colour (0xff8bd17c), juce::Colour (0xffb9a3ff), juce::Colour (0xffedeae3) };
 
     // Draws a series on a timeline [t0, t1]; value (t) returns NaN for gaps
     void timelineSeries (juce::Graphics& g, juce::Rectangle<float> a, double t0, double t1,
@@ -84,8 +84,8 @@ namespace
 
     void sidePanel (juce::Graphics& g, juce::Rectangle<float> a)
     {
-        g.setColour (panelHi.withAlpha (0.35f));
-        g.fillRoundedRectangle (a, 8.0f);
+        g.setColour (background);
+        g.fillRoundedRectangle (a, radius);
     }
 
     // Horizontal -1..+1 bar with a marker
@@ -204,31 +204,22 @@ void PageTabs::drawIcon (juce::Graphics& g, int page, juce::Rectangle<float> r, 
 
 void PageTabs::paint (juce::Graphics& g)
 {
-    auto r = getLocalBounds().toFloat();
-    g.setColour (panel);
-    g.fillRoundedRectangle (r, 10.0f);
-    g.setColour (outline);
-    g.drawRoundedRectangle (r.reduced (0.5f), 10.0f, 1.0f);
-
+    // A row of keys on the body; the selected page is the pressed (dark) key with an orange mark
     for (int i = 0; i < ViewSettings::kNumPages; ++i)
     {
-        auto t = tabBounds (i).reduced (4.0f, 4.0f);
+        auto t = tabBounds (i).reduced (2.0f, 3.0f);
         const bool selected = data.view.page == i;
-        if (selected || hoverTab == i)
-        {
-            g.setColour (selected ? panelHi.brighter (0.08f) : panelHi.withAlpha (0.5f));
-            g.fillRoundedRectangle (t, 7.0f);
-        }
+        drawKey (g, t, selected, hoverTab == i && ! selected, false);
         if (selected)
         {
-            g.setGradientFill (juce::ColourGradient (mix, t.getX(), 0.0f, ref, t.getRight(), 0.0f, false));
-            g.fillRoundedRectangle (t.removeFromBottom (2.0f).reduced (16.0f, 0.0f), 1.0f);
+            g.setColour (accent);
+            g.fillRect (t.getX() + 10.0f, t.getBottom() - 4.0f, 14.0f, 2.0f);
         }
-        auto inner = tabBounds (i).reduced (4.0f, 6.0f);
-        const auto c = selected ? text : textDim;
-        auto iconArea = inner.removeFromLeft (juce::jmin (44.0f, inner.getWidth() * 0.32f)).withSizeKeepingCentre (26.0f, 16.0f);
-        drawIcon (g, i, iconArea, c);
-        g.setFont (font (12.5f, selected));
+        auto inner = t.reduced (4.0f, 3.0f);
+        const auto c = selected ? text : ink;
+        auto iconArea = inner.removeFromLeft (juce::jmin (40.0f, inner.getWidth() * 0.3f)).withSizeKeepingCentre (24.0f, 15.0f);
+        drawIcon (g, i, iconArea, selected ? text : inkDim);
+        g.setFont (medium (12.5f));
         g.setColour (c);
         g.drawText (name (i), inner.withTrimmedLeft (4.0f), juce::Justification::centredLeft, true);
     }
@@ -338,9 +329,9 @@ void FrequencyPage::drawHover (juce::Graphics& g, juce::Rectangle<float> a)
     auto box = juce::Rectangle<float> (hover->x + 12.0f, a.getY() + 44.0f, w, h);
     if (box.getRight() > a.getRight() - 4.0f) box.setX (hover->x - 12.0f - w);
     g.setColour (panel.withAlpha (0.94f));
-    g.fillRoundedRectangle (box, 6.0f);
+    g.fillRoundedRectangle (box, radius);
     g.setColour (outline);
-    g.drawRoundedRectangle (box, 6.0f, 1.0f);
+    g.drawRoundedRectangle (box, radius, 1.0f);
     g.setFont (mono (12.0f, true));
     for (size_t i = 0; i < lines.size(); ++i)
     {
@@ -527,7 +518,7 @@ std::vector<FrequencyPage::Line> StereoPage::hoverLines (juce::Rectangle<float> 
 void StereoPage::drawScope (juce::Graphics& g, juce::Rectangle<float> r)
 {
     g.setColour (background);
-    g.fillRoundedRectangle (r, 8.0f);
+    g.fillRoundedRectangle (r, radius);
     g.setColour (juce::Colours::white.withAlpha (0.07f));
     g.drawLine (r.getCentreX(), r.getY() + 6.0f, r.getCentreX(), r.getBottom() - 6.0f);
     g.drawLine (r.getX() + 6.0f, r.getCentreY(), r.getRight() - 6.0f, r.getCentreY());
@@ -962,8 +953,8 @@ void ComparePage::paint (juce::Graphics& g)
         juce::Path arc;
         arc.addCentredArc (circle.getCentreX(), circle.getCentreY(), circle.getWidth() * 0.5f - 4.0f, circle.getHeight() * 0.5f - 4.0f,
                            0.0f, 0.0f, juce::MathConstants<float>::twoPi * sc / 100.0f, true);
-        g.setGradientFill (juce::ColourGradient (mix, circle.getX(), circle.getY(), ref, circle.getRight(), circle.getBottom(), false));
-        g.strokePath (arc, juce::PathStrokeType (8.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour (accent);
+        g.strokePath (arc, juce::PathStrokeType (8.0f, juce::PathStrokeType::curved, juce::PathStrokeType::butt));
         g.setFont (mono (30.0f, true));
         g.setColour (text);
         g.drawText (juce::String (juce::roundToInt (sc)), circle.translated (0.0f, -6.0f), juce::Justification::centred);
@@ -1237,8 +1228,8 @@ void PlaybackPage::update()
     for (int i = 0; i < cueButtons.size(); ++i)
     {
         const bool set = data.active != nullptr && data.active->cues[(size_t) i] >= 0.0;
-        cueButtons[i]->setColour (juce::TextButton::buttonColourId, set ? cueColours[i].withAlpha (0.35f) : panelHi);
-        cueButtons[i]->setColour (juce::TextButton::textColourOffId, set ? text : textFaint);
+        cueButtons[i]->setColour (juce::TextButton::buttonColourId, set ? cueColours[i] : bodyHi);
+        cueButtons[i]->setColour (juce::TextButton::textColourOffId, set ? ink : inkDim);
     }
     repaint();
 }
@@ -1388,9 +1379,11 @@ void PlaybackPage::paint (juce::Graphics& g)
     if (e->overview != nullptr && ! e->overview->maximum.empty())
     {
         const auto& o = *e->overview;
-        g.setColour (ref.withAlpha (0.75f));
+        // played part in the reference colour, the rest in warm grey (like a tape counter display)
+        const float playX = timeToX (data.refPos);
         for (int px = 0; px < (int) wave.getWidth(); ++px)
         {
+            g.setColour (wave.getX() + (float) px < playX ? ref.withAlpha (0.85f) : textDim.withAlpha (0.55f));
             const double ta = xToTime (wave.getX() + (float) px), tb = xToTime (wave.getX() + (float) px + 1.0f);
             const auto i0 = (size_t) juce::jlimit<long> (0, (long) o.maximum.size() - 1, (long) (ta / o.bucketSeconds));
             const auto i1 = (size_t) juce::jlimit<long> ((long) i0, (long) o.maximum.size() - 1, (long) (tb / o.bucketSeconds));
@@ -1467,7 +1460,7 @@ void PlaybackPage::paint (juce::Graphics& g)
     // Playhead
     if (data.refPos >= viewStart && data.refPos <= viewEnd)
     {
-        g.setColour (juce::Colours::white);
+        g.setColour (text);
         g.fillRect (timeToX (data.refPos) - 1.0f, wave.getY(), 2.0f, wave.getHeight());
     }
 

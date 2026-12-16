@@ -57,7 +57,21 @@ target_compile_definitions(LUPP PUBLIC
     JUCE_USE_MP3AUDIOFORMAT=1
     JUCE_USE_WINDOWS_MEDIA_FORMAT=1)
 
+# Embedded fonts (Inter + JetBrains Mono, both SIL OFL) so the UI looks the same everywhere
+juce_add_binary_data(LuppFonts
+    HEADER_NAME LuppFonts.h
+    NAMESPACE LuppFonts
+    SOURCES
+        Resources/fonts/Inter-Regular.otf
+        Resources/fonts/Inter-Medium.otf
+        Resources/fonts/Inter-SemiBold.otf
+        Resources/fonts/JetBrainsMono-Regular.ttf
+        Resources/fonts/JetBrainsMono-Bold.ttf)
+set_target_properties(LuppFonts PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 target_link_libraries(LUPP
+    PUBLIC
+        LuppFonts
     PRIVATE
         juce::juce_audio_utils
         juce::juce_audio_formats

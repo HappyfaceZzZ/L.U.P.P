@@ -134,9 +134,9 @@ void BlindTestPanel::paint (juce::Graphics& g)
     g.fillAll (background.withAlpha (0.93f));
     auto r = getLocalBounds().reduced (40).withSizeKeepingCentre (juce::jmin (560, getWidth() - 40), juce::jmin (380, getHeight() - 40)).toFloat();
     g.setColour (panel);
-    g.fillRoundedRectangle (r, 12.0f);
+    g.fillRoundedRectangle (r, radius);
     g.setColour (outline);
-    g.drawRoundedRectangle (r, 12.0f, 1.0f);
+    g.drawRoundedRectangle (r, radius, 1.0f);
 
     auto a = r.reduced (28.0f, 24.0f);
     g.setFont (font (20.0f, true));

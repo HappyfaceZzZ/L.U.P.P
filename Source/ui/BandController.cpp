@@ -259,9 +259,9 @@ void BandController::draw (juce::Graphics& g, juce::Rectangle<float> a, bool wit
     auto chip = juce::Rectangle<float> (centre - chipW * 0.5f, a.getY() + 8.0f, chipW, 26.0f);
 
     g.setColour (panel.withAlpha (0.96f));
-    g.fillRoundedRectangle (chip, 6.0f);
+    g.fillRoundedRectangle (chip, radius);
     g.setColour (outline.brighter (0.2f));
-    g.drawRoundedRectangle (chip, 6.0f, 1.0f);
+    g.drawRoundedRectangle (chip, radius, 1.0f);
 
     auto inner = chip.reduced (4.0f, 3.0f);
     auto button = [&] (juce::Rectangle<float> r, const juce::String& t, bool on, juce::Colour c)
@@ -276,7 +276,7 @@ void BandController::draw (juce::Graphics& g, juce::Rectangle<float> a, bool wit
     chipMute  = inner.removeFromLeft (50.0f);  inner.removeFromLeft (2.0f);
     chipSlope = inner.removeFromLeft (50.0f);
     chipClose = inner.removeFromRight (22.0f);
-    button (chipSolo, "SOLO", b.mode == 0, juce::Colour (0xffffd23f));
+    button (chipSolo, "SOLO", b.mode == 0, juce::Colour (0xfff2c14e));
     button (chipMute, "MUTE", b.mode == 1, bad);
     button (chipSlope, b.steep ? "48 dB" : "24 dB", false, text);
 

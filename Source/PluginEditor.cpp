@@ -11,57 +11,57 @@ using namespace theme;
 
 void ABSwitch::paint (juce::Graphics& g)
 {
-    auto r = getLocalBounds().toFloat().reduced (1.0f);
-    const float radius = r.getHeight() * 0.5f;
+    // Two hardware keys side by side. The pressed key is dark with a lit LED.
+    auto r = getLocalBounds().toFloat().reduced (0.5f);
+    const float gap = 8.0f;
+    auto left = r.withWidth ((r.getWidth() - gap) * 0.5f);
+    auto right = r.withLeft (left.getRight() + gap);
 
-    g.setColour (panel);
-    g.fillRoundedRectangle (r, radius);
-
-    auto left = r.withWidth (r.getWidth() * 0.5f);
-    auto right = r.withLeft (left.getRight());
-
-    auto drawHalf = [&] (juce::Rectangle<float> area, bool on, juce::Colour c, const juce::String& letter,
-                         const juce::String& word, bool isLeft)
+    auto drawKeyHalf = [&] (juce::Rectangle<float> area, bool on, juce::Colour led, const juce::String& letter,
+                            const juce::String& word)
     {
-        juce::Path p;
-        p.addRoundedRectangle (area.getX(), area.getY(), area.getWidth(), area.getHeight(), radius, radius,
-                               isLeft, ! isLeft, isLeft, ! isLeft);
+        drawKey (g, area, on, hover && ! on, false);
+
+        auto inner = area.reduced (16.0f, 0.0f);
+        const auto fg = on ? text : ink;
+        g.setColour (fg);
+        g.setFont (font (area.getHeight() * 0.46f, true));
+        auto letterArea = inner.removeFromLeft (area.getHeight() * 0.55f);
+        g.drawText (letter, letterArea, juce::Justification::centredLeft);
+        g.setFont (spaced (juce::jmin (12.0f, area.getHeight() * 0.2f)));
+        g.setColour (on ? textDim : inkDim);
+        g.drawText (word, inner.withTrimmedRight (24.0f), juce::Justification::centredLeft);
+
+        // LED
+        const float d = 8.0f;
+        auto ledArea = juce::Rectangle<float> (area.getRight() - 16.0f - d, area.getCentreY() - d * 0.5f, d, d);
         if (on)
         {
-            g.setGradientFill (juce::ColourGradient (c.brighter (0.15f), area.getX(), area.getY(),
-                                                     c.darker (0.25f), area.getX(), area.getBottom(), false));
-            g.fillPath (p);
+            g.setColour (led.withAlpha (0.25f));
+            g.fillEllipse (ledArea.expanded (3.0f));
+            g.setColour (led);
+            g.fillEllipse (ledArea);
         }
-        else if (hover)
+        else
         {
-            g.setColour (c.withAlpha (0.08f));
-            g.fillPath (p);
+            g.setColour (bodyLo);
+            g.fillEllipse (ledArea);
+            g.setColour (bodyLine);
+            g.drawEllipse (ledArea, 1.0f);
         }
-
-        auto textArea = area.reduced (radius * 0.6f, 0.0f).toNearestInt();
-        const auto fg = on ? juce::Colours::white : c.withAlpha (0.55f);
-        g.setColour (fg);
-        g.setFont (font (area.getHeight() * 0.52f, true));
-        auto letterArea = textArea.removeFromLeft ((int) (area.getHeight() * 0.62f));
-        g.drawText (letter, letterArea, juce::Justification::centred);
-        g.setFont (font (juce::jmin (15.0f, area.getHeight() * 0.2f), true));
-        g.drawText (word, textArea, juce::Justification::centredLeft);
     };
 
     if (blind)
     {
-        const juce::Colour neutral (0xffaab4c0);
-        drawHalf (left, ! b, neutral, "X", "BLIND", true);
-        drawHalf (right, b, neutral, "Y", "BLIND", false);
+        const juce::Colour neutral (0xfff2efe8);
+        drawKeyHalf (left, ! b, neutral, "X", "BLIND");
+        drawKeyHalf (right, b, neutral, "Y", "BLIND");
     }
     else
     {
-        drawHalf (left, ! b, mix, "A", "MIX", true);
-        drawHalf (right, b, ref, "B", "REFERENCE", false);
+        drawKeyHalf (left, ! b, mix, "A", "MIX");
+        drawKeyHalf (right, b, ref, "B", "REFERENCE");
     }
-
-    g.setColour (outline);
-    g.drawRoundedRectangle (r, radius, 1.0f);
 }
 
 // ===========================================================================
@@ -82,13 +82,13 @@ void MeterPanel::drawBar (juce::Graphics& g, juce::Rectangle<float> area, const 
 
     auto bar = area.removeFromTop (8.0f);
     g.setColour (panelHi);
-    g.fillRoundedRectangle (bar, 4.0f);
+    g.fillRect (bar);
 
     auto norm = [&] (float v) { return juce::jlimit (0.0f, 1.0f, (v - lo) / (hi - lo)); };
     if (value > lo)
     {
         g.setColour (c);
-        g.fillRoundedRectangle (bar.withWidth (juce::jmax (8.0f, bar.getWidth() * norm (value))), 4.0f);
+        g.fillRect (bar.withWidth (juce::jmax (2.0f, bar.getWidth() * norm (value))));
     }
     if (maxValue > lo)
     {
@@ -103,10 +103,10 @@ void MeterPanel::paint (juce::Graphics& g)
     const auto c = isRef ? ref : mix;
     auto r = getLocalBounds().toFloat().reduced (0.5f);
 
-    g.setColour (panel);
-    g.fillRoundedRectangle (r, 10.0f);
-    g.setColour (active ? c.withAlpha (0.9f) : outline);
-    g.drawRoundedRectangle (r, 10.0f, active ? 2.0f : 1.0f);
+    g.setColour (background);
+    g.fillRoundedRectangle (r, radius);
+    g.setColour (active ? c : bodyLine);
+    g.drawRoundedRectangle (r, radius, active ? 1.5f : 1.0f);
 
     auto area = r.reduced (16.0f, 10.0f);
 
@@ -114,7 +114,7 @@ void MeterPanel::paint (juce::Graphics& g)
     auto header = area.removeFromTop (22.0f);
     g.setColour (c);
     g.fillEllipse (header.getX(), header.getCentreY() - 4.5f, 9.0f, 9.0f);
-    g.setFont (font (13.0f, true));
+    g.setFont (spaced (11.5f));
     g.setColour (text);
     const juce::String title = isRef ? "B  REFERENCE" : "A  MIX";
     g.drawText (title, header.withTrimmedLeft (16.0f), juce::Justification::centredLeft);
@@ -149,7 +149,7 @@ void MeterPanel::paint (juce::Graphics& g)
         g.setFont (mono (juce::jmin (40.0f, left.getHeight() * 0.62f), true));
         g.setColour (text);
         g.drawText (formatLufs (meter.integrated()), left.withTrimmedBottom (14.0f), juce::Justification::centredLeft);
-        g.setFont (font (10.5f, true));
+        g.setFont (spaced (9.5f));
         g.setColour (textDim);
         g.drawText ("LUFS INTEGRATED", left.removeFromBottom (14.0f), juce::Justification::centredLeft);
     }
@@ -177,7 +177,7 @@ void MeterPanel::paint (juce::Graphics& g)
     for (int i = 0; i < 4; ++i)
     {
         auto cell = stats.withX (stats.getX() + cellW * (float) i).withWidth (cellW);
-        g.setFont (font (10.0f, true));
+        g.setFont (spaced (9.0f));
         g.setColour (textDim);
         g.drawText (labels[i], cell.removeFromTop (14.0f), juce::Justification::centredLeft);
         g.setFont (mono (13.0f, true));
@@ -240,13 +240,13 @@ int ReferenceList::rowAt (int y) const
 void ReferenceList::paint (juce::Graphics& g)
 {
     auto r = getLocalBounds().toFloat().reduced (0.5f);
-    g.setColour (panel);
-    g.fillRoundedRectangle (r, 10.0f);
-    g.setColour (dropHighlight ? ref : outline);
-    g.drawRoundedRectangle (r, 10.0f, dropHighlight ? 2.0f : 1.0f);
+    g.setColour (background);
+    g.fillRoundedRectangle (r, radius);
+    g.setColour (dropHighlight ? ref : bodyLine);
+    g.drawRoundedRectangle (r, radius, dropHighlight ? 1.5f : 1.0f);
 
     auto header = getLocalBounds().removeFromTop (kHeader).reduced (14, 0);
-    g.setFont (font (12.0f, true));
+    g.setFont (spaced (11.0f));
     g.setColour (textDim);
     g.drawText ("REFERENCES", header, juce::Justification::centredLeft);
     g.drawText (juce::String ((int) entries.size()) + " / " + juce::String (ReferenceLibrary::kMaxReferences),
@@ -477,8 +477,8 @@ LuppEditor::LuppEditor (LuppProcessor& p)
 
     // Loudness matching
     matchLabel.setText ("MATCH", juce::dontSendNotification);
-    matchLabel.setColour (juce::Label::textColourId, textDim);
-    matchLabel.setFont (font (11.5f, true));
+    matchLabel.setColour (juce::Label::textColourId, inkDim);
+    matchLabel.setFont (spaced (10.5f));
     matchLabel.setJustificationType (juce::Justification::centredRight);
     addAndMakeVisible (matchLabel);
 
@@ -489,21 +489,19 @@ LuppEditor::LuppEditor (LuppProcessor& p)
 
     targetSlider.setSliderStyle (juce::Slider::LinearBar);
     targetSlider.setTextValueSuffix (" LUFS");
-    targetSlider.setColour (juce::Slider::trackColourId, outline);
     targetSlider.setTooltip ("Target loudness for the Target LUFS mode");
     addAndMakeVisible (targetSlider);
     targetAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.params, ParamIDs::target, targetSlider);
 
     // Reference sync offset
     offsetLabel.setText ("Reference starts at", juce::dontSendNotification);
-    offsetLabel.setColour (juce::Label::textColourId, textDim);
+    offsetLabel.setColour (juce::Label::textColourId, inkDim);
     offsetLabel.setFont (font (12.0f));
     addAndMakeVisible (offsetLabel);
 
     offsetSlider.setSliderStyle (juce::Slider::LinearBar);
     offsetSlider.setTextValueSuffix (" s");
-    offsetSlider.setColour (juce::Slider::trackColourId, outline);
-    offsetSlider.setTooltip ("Project time where the reference track starts playing");
+        offsetSlider.setTooltip ("Project time where the reference track starts playing");
     addAndMakeVisible (offsetSlider);
     offsetAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.params, ParamIDs::offset, offsetSlider);
 
@@ -571,6 +569,7 @@ LuppEditor::LuppEditor (LuppProcessor& p)
         helpOverlay.toFront (false);
     }
 
+    sendLookAndFeelChange();   // make sure every child (slider text boxes too) is built with the L.U.P.P look
     timerCallback();   // correct state on the very first frame
     startTimerHz (30);
 }
@@ -583,34 +582,41 @@ LuppEditor::~LuppEditor()
 
 void LuppEditor::paint (juce::Graphics& g)
 {
-    g.fillAll (background);
+    g.fillAll (body);
 
-    // Top bar
-    g.setColour (panel);
+    // Top bar: the "front panel" strip
+    g.setColour (bodyHi.interpolatedWith (body, 0.5f));
     g.fillRect (topBar);
-    g.setColour (outline);
+    g.setColour (bodyLine);
     g.drawHorizontalLine (topBar.getBottom() - 1, 0.0f, (float) getWidth());
 
-    auto logo = topBar.withTrimmedLeft (20).withWidth (220).reduced (0, 9);
-    g.setFont (font (17.0f, true));
-    g.setColour (text);
-    g.drawText ("L.U.P.P", logo.removeFromTop (20), juce::Justification::bottomLeft);
-    g.setFont (font (10.5f));
-    g.setColour (textDim);
-    g.drawText ("Level, Unity & Precision Plugin", logo, juce::Justification::topLeft);
-    g.setColour (mix);
-    g.fillEllipse ((float) logo.getX() + 72.0f, (float) logo.getY() - 13.0f, 6.0f, 6.0f);
-    g.setColour (ref);
-    g.fillEllipse ((float) logo.getX() + 81.0f, (float) logo.getY() - 13.0f, 6.0f, 6.0f);
+    // Logo: letter-spaced capitals with an orange dot, the way a model name sits on a hi-fi front
+    auto logo = topBar.withTrimmedLeft (22).withWidth (220).reduced (0, 10);
+    const auto logoFont = juce::Font (juce::FontOptions().withTypeface (typeface (1)).withHeight (19.0f).withKerningFactor (0.22f));
+    g.setFont (logoFont);
+    g.setColour (ink);
+    const juce::String name ("L.U.P.P");
+    g.drawText (name, logo.removeFromTop (20), juce::Justification::bottomLeft);
+    const float nameW = juce::GlyphArrangement::getStringWidth (logoFont, name);
+    g.setColour (accent);
+    g.fillEllipse ((float) logo.getX() + nameW + 3.0f, (float) logo.getY() - 8.0f, 6.0f, 6.0f);
+    g.setFont (spaced (8.5f, false));
+    g.setColour (inkDim);
+    g.drawText ("LEVEL, UNITY & PRECISION", logo.withTrimmedTop (2), juce::Justification::topLeft);
 
-    // Status bar
-    g.setColour (panel);
-    g.fillRect (statusBar);
-    g.setColour (outline);
+    // Status bar: a small recessed display
+    g.setColour (bodyLine);
     g.drawHorizontalLine (statusBar.getY(), 0.0f, (float) getWidth());
-    g.setFont (font (12.5f));
-    g.setColour (proc.hostPlaying.load() ? text : textDim);
-    g.drawText (statusText, statusBar.reduced (20, 0).withTrimmedRight (250), juce::Justification::centredLeft, true);
+    auto lcd = statusBar.reduced (16, 7).withTrimmedRight (240).toFloat();
+    g.setColour (background);
+    g.fillRoundedRectangle (lcd, radius);
+    const bool playing = proc.hostPlaying.load();
+    auto ledArea = juce::Rectangle<float> (lcd.getX() + 10.0f, lcd.getCentreY() - 3.0f, 6.0f, 6.0f);
+    g.setColour (playing ? mix : textFaint);
+    g.fillEllipse (ledArea);
+    g.setFont (mono (11.5f));
+    g.setColour (playing ? text : textDim);
+    g.drawText (statusText, lcd.withTrimmedLeft (24.0f).withTrimmedRight (8.0f), juce::Justification::centredLeft, true);
 }
 
 void LuppEditor::resized()
