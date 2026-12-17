@@ -25,7 +25,11 @@ endif()
 option(LUPP_COPY_AFTER_BUILD "Copy the VST3 to the system VST3 folder (needs admin on Windows)" OFF)
 
 juce_add_plugin(LUPP
-    COMPANY_NAME                "Rasmus"
+    # The maker shown in hosts. The codes and the bundle id below identify the plugin in
+    # saved projects and must never change (the bundle id keeps its value from before
+    # the company got its name).
+    COMPANY_NAME                "Little Red Cabin"
+    BUNDLE_ID                   com.Rasmus.LUPP
     PLUGIN_MANUFACTURER_CODE    Rsms
     PLUGIN_CODE                 Lupp
     FORMATS                     VST3 Standalone
