@@ -92,9 +92,26 @@ namespace lupp::theme
     }
 
     // Width a key needs for its caption
+    // Uppercase that also handles Latin-1 letters (a ring, a/o umlaut, e acute...):
+    // String::toUpperCase leaves them lower case on Windows, so "forsta" with an umlaut became "FoRSTA"
+    inline juce::String upper (const juce::String& s)
+    {
+        juce::String out;
+        out.preallocateBytes (s.getNumBytesAsUTF8() + 4);
+        for (auto p = s.getCharPointer(); ! p.isEmpty(); ++p)
+        {
+            juce::juce_wchar c = *p;
+            if ((c >= 0xe0 && c <= 0xfe && c != 0xf7)) c -= 0x20;
+            else if (c == 0xff) c = 0x178;
+            else c = juce::CharacterFunctions::toUpperCase (c);
+            out += juce::String::charToString (c);
+        }
+        return out;
+    }
+
     inline int keyWidth (const juce::String& caption, int padding = 30)
     {
-        return (int) std::ceil (textWidth (keyFont(), caption.toUpperCase())) + padding;
+        return (int) std::ceil (textWidth (keyFont(), upper (caption))) + padding;
     }
 
     inline juce::String formatLufs (float v, int decimals = 1)
@@ -274,7 +291,7 @@ namespace lupp::theme
             if (! b.isEnabled()) c = c.withAlpha (0.35f);
             g.setColour (c);
             const auto just = isFlat (b) ? juce::Justification::centredLeft : juce::Justification::centred;
-            g.drawFittedText (b.getButtonText().toUpperCase(), b.getLocalBounds().reduced (isFlat (b) ? 8 : 4, 2), just, 1, 1.0f);
+            g.drawFittedText (upper (b.getButtonText()), b.getLocalBounds().reduced (isFlat (b) ? 8 : 4, 2), just, 1, 1.0f);
         }
 
         juce::Font getTextButtonFont (juce::TextButton& b, int height) override
@@ -293,7 +310,7 @@ namespace lupp::theme
             {
                 g.setFont (label.getFont());
                 g.setColour (label.findColour (juce::Label::textColourId).withMultipliedAlpha (label.isEnabled() ? 1.0f : 0.4f));
-                g.drawFittedText (label.getText().toUpperCase(), label.getLocalBounds(), label.getJustificationType(), 1, 1.0f);
+                g.drawFittedText (upper (label.getText()), label.getLocalBounds(), label.getJustificationType(), 1, 1.0f);
                 return;
             }
             LookAndFeel_V4::drawLabel (g, label);

@@ -52,7 +52,7 @@ void ABSwitch::paint (juce::Graphics& g)
             const float w = textWidth (wordFont, word) + 20.0f;
             g.setFont (spaced (juce::jmin (11.5f, area.getHeight() * 0.23f), false));
             g.setColour (ink.withAlpha (0.85f));
-            g.drawText (detail.toUpperCase(), inner.withTrimmedLeft (w), juce::Justification::centredLeft, true);
+            g.drawText (upper (detail), inner.withTrimmedLeft (w), juce::Justification::centredLeft, true);
         }
     };
 
@@ -797,36 +797,50 @@ void LuppEditor::resized()
 
     // Top bar controls: logo | monitor keys | blind test | match | help
     {
-        auto bar = topBar.reduced (18, 15);
-        bar.removeFromLeft (232);
-        topSeparators.push_back (bar.getX() - 16);
+        // A narrow window drops the MATCH caption and tightens the gaps so every key keeps its full text
+        const bool compact = getWidth() < 1180;
+        const int gap = compact ? 10 : 16;
+        auto bar = topBar.reduced (compact ? 14 : 18, 15);
+        bar.removeFromLeft (compact ? 206 : 232);
+        topSeparators.push_back (bar.getX() - gap);
 
         helpButton.setBounds (bar.removeFromRight (34));
-        bar.removeFromRight (16);
+        bar.removeFromRight (gap);
         topSeparators.push_back (bar.getRight());
-        bar.removeFromRight (16);
+        bar.removeFromRight (gap);
 
-        targetSlider.setBounds (bar.removeFromRight (124));
+        targetSlider.setBounds (bar.removeFromRight (compact ? 104 : 124));
         bar.removeFromRight (8);
-        matchBox.setBounds (bar.removeFromRight (juce::jlimit (124, 150, getWidth() / 10)));
-        bar.removeFromRight (8);
-        matchLabel.setBounds (bar.removeFromRight (56));
-        bar.removeFromRight (12);
-        topSeparators.push_back (bar.getRight());
-        bar.removeFromRight (16);
+        matchBox.setBounds (bar.removeFromRight (compact ? 120 : juce::jlimit (124, 150, getWidth() / 10)));
+        matchLabel.setVisible (! compact);
+        if (! compact)
+        {
+            bar.removeFromRight (8);
+            matchLabel.setBounds (bar.removeFromRight (56));
+            bar.removeFromRight (12);
+        }
+        if (! compact) topSeparators.push_back (bar.getRight());
+        bar.removeFromRight (gap);
 
-        blindButton.setBounds (bar.removeFromRight (keyWidth (blindButton.getButtonText(), 36)));
-        bar.removeFromRight (16);
+        blindButton.setBounds (bar.removeFromRight (keyWidth (blindButton.getButtonText(), compact ? 22 : 36)));
+        bar.removeFromRight (gap);
         topSeparators.push_back (bar.getRight());
 
         bar.removeFromLeft (8);
-        const int bw = juce::jlimit (44, 76, (bar.getWidth() - 24) / monitorButtons.size());
+        // Equal keys when there is room, otherwise each key as wide as its caption needs
         const int n = monitorButtons.size();
+        const int equal = (bar.getWidth() - 24) / n;
+        int widest = 0;
+        for (auto* b : monitorButtons) widest = juce::jmax (widest, keyWidth (b->getButtonText(), 24));
+        int pad = 24;
+        auto total = [&] (int p) { int t = 0; for (auto* b : monitorButtons) t += juce::jmax (40, keyWidth (b->getButtonText(), p)); return t; };
+        while (pad > 10 && total (pad) > bar.getWidth()) pad -= 2;
         for (int i = 0; i < n; ++i)
         {
             auto* b = monitorButtons[i];
+            const int w = equal >= widest ? juce::jmin (76, equal) : juce::jmax (40, keyWidth (b->getButtonText(), pad));
             b->setConnectedEdges ((i > 0 ? juce::Button::ConnectedOnLeft : 0) | (i < n - 1 ? juce::Button::ConnectedOnRight : 0));
-            b->setBounds (bar.removeFromLeft (bw));
+            b->setBounds (bar.removeFromLeft (w));
             bar.removeFromLeft (-1);
         }
     }

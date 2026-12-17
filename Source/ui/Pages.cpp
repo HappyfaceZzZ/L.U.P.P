@@ -137,7 +137,7 @@ void PageTabs::paint (juce::Graphics& g)
         const bool selected = data.view.page == i;
         g.setFont (selected ? spaced (12.5f, true) : spaced (12.5f, false));
         g.setColour (selected || hoverTab == i ? ink : ink.withAlpha (0.78f));
-        g.drawText (juce::String (name (i)).toUpperCase(), t.withTrimmedBottom (4.0f), juce::Justification::centred, true);
+        g.drawText (upper (juce::String (name (i))), t.withTrimmedBottom (4.0f), juce::Justification::centred, true);
         if (selected)
         {
             g.setColour (accent);
@@ -906,7 +906,7 @@ void ComparePage::paint (juce::Graphics& g)
         bt.removeFromLeft (16.0f);
         g.setFont (spaced (10.5f));
         g.setColour (textDim);
-        g.drawText ("TO GET CLOSER TO " + targetName.toUpperCase(), bt.removeFromTop (22.0f), juce::Justification::centredLeft, true);
+        g.drawText ("TO GET CLOSER TO " + upper (targetName), bt.removeFromTop (22.0f), juce::Justification::centredLeft, true);
         if (suggestions.empty())
         {
             g.setFont (font (13.0f));
