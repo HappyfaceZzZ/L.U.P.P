@@ -11,7 +11,7 @@
 namespace lupp
 {
 
-// Big split A | B switch
+// Two joined audition selectors: A (mix) | B (reference)
 class ABSwitch : public juce::Component,
                  public juce::SettableTooltipClient
 {
@@ -19,12 +19,14 @@ public:
     std::function<void()> onToggle;
     void setState (bool isB) { if (isB != b) { b = isB; repaint(); } }
     void setBlind (bool shouldBeBlind) { if (shouldBeBlind != blind) { blind = shouldBeBlind; repaint(); } }
+    void setReferenceName (const juce::String& n) { if (n != refName) { refName = n; repaint(); } }
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override { if (onToggle) onToggle(); }
     void mouseEnter (const juce::MouseEvent&) override { hover = true; repaint(); }
     void mouseExit (const juce::MouseEvent&) override  { hover = false; repaint(); }
 private:
     bool b = false, hover = false, blind = false;
+    juce::String refName;
 };
 
 // Loudness panel for one side (A = mix or B = reference)
@@ -49,7 +51,9 @@ private:
     juce::String trackName, inactiveMessage;
 };
 
-// Reference track list: click to select, drag to reorder, x to remove
+// Reference track list on the sidebar: name, loudness and a waveform thumbnail per track.
+// Click to select, drag to reorder, x to remove. Rows shrink (and drop the thumbnail)
+// when many references are loaded, so all 16 always fit.
 class ReferenceList : public juce::Component,
                       public juce::TooltipClient
 {
@@ -58,6 +62,9 @@ public:
     void refresh();
     std::function<void (int id)> onRelink;
     void setDropHighlight (bool h) { if (h != dropHighlight) { dropHighlight = h; repaint(); } }
+    int contentHeight() const;   // header + rows (where the add button goes)
+    int getEntriesCount() const { return (int) entries.size(); }
+    std::function<void()> onLayoutChange;
 
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
@@ -68,8 +75,10 @@ public:
     juce::String getTooltip() override;
 
 private:
-    static constexpr int kHeader = 30, kRow = 38;
+    static constexpr int kHeader = 46, kMinRow = 40, kMaxRow = 92;
+    int rowHeight() const;
     int rowAt (int y) const;
+    void drawThumbnail (juce::Graphics&, juce::Rectangle<float>, const ReferenceEntry&) const;
     juce::Rectangle<int> rowBounds (int row) const;
     juce::Rectangle<int> removeBounds (int row) const;
     juce::Rectangle<int> visibleBounds (int row) const;
@@ -126,7 +135,7 @@ private:
     juce::Component* pageFor (int index);
     void showPage (int index);
 
-    juce::TextButton addButton { "Add..." };
+    juce::TextButton addButton { "+  Add reference" };
     juce::TextButton resetButton { "Reset meters" };
     juce::TextButton blindButton { "Blind test" }, helpButton { "?" }, saveImageButton { "Save image" };
     BlindTestPanel blindPanel { proc };
@@ -151,8 +160,10 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
     juce::TooltipWindow tooltips { this };
 
-    juce::Rectangle<int> topBar, statusBar;
-    juce::String statusText;
+    juce::Rectangle<int> topBar, statusBar, sidebar, sidebarControls;
+    std::vector<int> topSeparators;   // x positions of the hairlines between groups in the top bar
+    juce::String statusText, transportTime;
+    float transportProgress = -1.0f;  // 0..1 position in the reference, < 0 = not shown
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LuppEditor)
 };

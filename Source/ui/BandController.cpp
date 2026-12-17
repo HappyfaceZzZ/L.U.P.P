@@ -225,7 +225,7 @@ void BandController::draw (juce::Graphics& g, juce::Rectangle<float> a, bool wit
     }
 
     const float xLo = graph::xForFreq (b.lo, a), xHi = graph::xForFreq (b.hi, a);
-    g.setColour (juce::Colours::black.withAlpha (0.55f));
+    g.setColour (background.withAlpha (0.62f));
     if (b.mode == 0)
     {
         g.fillRect (juce::Rectangle<float>::leftTopRightBottom (a.getX(), a.getY(), xLo, a.getBottom()));
@@ -237,12 +237,12 @@ void BandController::draw (juce::Graphics& g, juce::Rectangle<float> a, bool wit
         g.fillRect (muted);
         juce::Graphics::ScopedSaveState s (g);
         g.reduceClipRegion (muted.toNearestInt());
-        g.setColour (juce::Colours::white.withAlpha (0.05f));
+        g.setColour (text.withAlpha (0.05f));
         for (float x = muted.getX() - muted.getHeight(); x < muted.getRight(); x += 10.0f)
             g.drawLine (x, muted.getBottom(), x + muted.getHeight(), muted.getY(), 1.0f);
     }
 
-    g.setColour (juce::Colours::white.withAlpha (0.7f));
+    g.setColour (text.withAlpha (0.7f));
     g.fillRect (xLo - 1.0f, a.getY(), 2.0f, a.getHeight());
     g.fillRect (xHi - 1.0f, a.getY(), 2.0f, a.getHeight());
 
@@ -268,7 +268,7 @@ void BandController::draw (juce::Graphics& g, juce::Rectangle<float> a, bool wit
     {
         g.setColour (on ? c.withAlpha (0.9f) : panelHi);
         g.fillRoundedRectangle (r, 4.0f);
-        g.setColour (on ? juce::Colours::black : textDim);
+        g.setColour (on ? ink : textDim);
         g.setFont (font (11.0f, true));
         g.drawText (t, r, juce::Justification::centred);
     };
@@ -276,7 +276,7 @@ void BandController::draw (juce::Graphics& g, juce::Rectangle<float> a, bool wit
     chipMute  = inner.removeFromLeft (50.0f);  inner.removeFromLeft (2.0f);
     chipSlope = inner.removeFromLeft (50.0f);
     chipClose = inner.removeFromRight (22.0f);
-    button (chipSolo, "SOLO", b.mode == 0, juce::Colour (0xfff2c14e));
+    button (chipSolo, "SOLO", b.mode == 0, ochre);
     button (chipMute, "MUTE", b.mode == 1, bad);
     button (chipSlope, b.steep ? "48 dB" : "24 dB", false, text);
 

@@ -11,56 +11,61 @@ using namespace theme;
 
 void ABSwitch::paint (juce::Graphics& g)
 {
-    // Two hardware keys side by side. The pressed key is dark with a lit LED.
+    // Two joined selectors of equal width. The one you hear is filled with its colour
+    // (sage for A, coral for B) and carries a speaker; the other is an ivory key with a dot.
     auto r = getLocalBounds().toFloat().reduced (0.5f);
-    const float gap = 8.0f;
-    auto left = r.withWidth ((r.getWidth() - gap) * 0.5f);
-    auto right = r.withLeft (left.getRight() + gap);
+    auto left = r.withWidth (r.getWidth() * 0.5f);
+    auto right = r.withLeft (left.getRight());
 
-    auto drawKeyHalf = [&] (juce::Rectangle<float> area, bool on, juce::Colour led, const juce::String& letter,
-                            const juce::String& word)
+    auto half = [&] (juce::Rectangle<float> area, bool on, juce::Colour c, bool isLeft,
+                     const juce::String& letter, const juce::String& word, const juce::String& detail)
     {
-        drawKey (g, area, on, hover && ! on, false);
+        const auto shape = keyShape (area, ! isLeft, isLeft);
+        auto fill = on ? c : bodyHi;
+        if (hover && ! on) fill = bodyLo.interpolatedWith (bodyHi, 0.5f);
+        g.setColour (fill);
+        g.fillPath (shape);
+        g.setColour (on ? c.darker (0.25f) : ink.withAlpha (0.42f));
+        g.strokePath (shape, juce::PathStrokeType (1.0f));
 
-        auto inner = area.reduced (16.0f, 0.0f);
-        const auto fg = on ? text : ink;
-        g.setColour (fg);
-        g.setFont (font (area.getHeight() * 0.46f, true));
-        auto letterArea = inner.removeFromLeft (area.getHeight() * 0.55f);
-        g.drawText (letter, letterArea, juce::Justification::centredLeft);
-        g.setFont (spaced (juce::jmin (12.0f, area.getHeight() * 0.2f)));
-        g.setColour (on ? textDim : inkDim);
-        g.drawText (word, inner.withTrimmedRight (24.0f), juce::Justification::centredLeft);
-
-        // LED
-        const float d = 8.0f;
-        auto ledArea = juce::Rectangle<float> (area.getRight() - 16.0f - d, area.getCentreY() - d * 0.5f, d, d);
-        if (on)
+        auto inner = area.reduced (18.0f, 0.0f);
+        if (! on)
         {
-            g.setColour (led.withAlpha (0.25f));
-            g.fillEllipse (ledArea.expanded (3.0f));
-            g.setColour (led);
-            g.fillEllipse (ledArea);
+            g.setColour (c);
+            g.fillEllipse (inner.removeFromLeft (11.0f).withSizeKeepingCentre (11.0f, 11.0f));
+            inner.removeFromLeft (12.0f);
         }
-        else
+        g.setColour (ink);
+        g.setFont (font (juce::jmin (26.0f, area.getHeight() * 0.5f), true));
+        g.drawText (letter, inner.removeFromLeft (area.getHeight() * 0.5f), juce::Justification::centredLeft);
+        inner.removeFromLeft (10.0f);
+
+        if (on)
+            drawSpeaker (g, inner.removeFromRight (18.0f).withSizeKeepingCentre (18.0f, 16.0f), ink);
+        inner.removeFromRight (10.0f);
+
+        const auto wordFont = spaced (juce::jmin (12.5f, area.getHeight() * 0.25f));
+        g.setFont (wordFont);
+        g.drawText (word, inner, juce::Justification::centredLeft);
+        if (detail.isNotEmpty())
         {
-            g.setColour (bodyLo);
-            g.fillEllipse (ledArea);
-            g.setColour (bodyLine);
-            g.drawEllipse (ledArea, 1.0f);
+            const float w = textWidth (wordFont, word) + 20.0f;
+            g.setFont (spaced (juce::jmin (11.5f, area.getHeight() * 0.23f), false));
+            g.setColour (ink.withAlpha (0.85f));
+            g.drawText (detail.toUpperCase(), inner.withTrimmedLeft (w), juce::Justification::centredLeft, true);
         }
     };
 
     if (blind)
     {
-        const juce::Colour neutral (0xfff2efe8);
-        drawKeyHalf (left, ! b, neutral, "X", "BLIND");
-        drawKeyHalf (right, b, neutral, "Y", "BLIND");
+        // Neutral colour for both: nothing gives away which side is which
+        half (left, ! b, ochre, true, "X", "BLIND", {});
+        half (right, b, ochre, false, "Y", "BLIND", {});
     }
     else
     {
-        drawKeyHalf (left, ! b, mix, "A", "MIX");
-        drawKeyHalf (right, b, ref, "B", "REFERENCE");
+        half (left, ! b, mix, true, "A", "MIX", {});
+        half (right, b, ref, false, "B", "REFERENCE", refName);
     }
 }
 
@@ -76,7 +81,7 @@ void MeterPanel::drawBar (juce::Graphics& g, juce::Rectangle<float> area, const 
     g.setFont (font (12.0f));
     g.setColour (textDim);
     g.drawText (label, top, juce::Justification::centredLeft);
-    g.setFont (mono (13.0f, true));
+    g.setFont (mono (12.5f, true));
     g.setColour (text);
     g.drawText (formatLufs (value) + " LUFS", top, juce::Justification::centredRight);
 
@@ -92,7 +97,7 @@ void MeterPanel::drawBar (juce::Graphics& g, juce::Rectangle<float> area, const 
     }
     if (maxValue > lo)
     {
-        g.setColour (text.withAlpha (0.8f));
+        g.setColour (text.withAlpha (0.85f));
         const float x = bar.getX() + bar.getWidth() * norm (maxValue);
         g.fillRect (x - 1.0f, bar.getY() - 2.0f, 2.0f, bar.getHeight() + 4.0f);
     }
@@ -105,39 +110,57 @@ void MeterPanel::paint (juce::Graphics& g)
 
     g.setColour (background);
     g.fillRoundedRectangle (r, radius);
-    g.setColour (active ? c : bodyLine);
-    g.drawRoundedRectangle (r, radius, active ? 1.5f : 1.0f);
+    if (active)
+    {
+        g.setColour (c);
+        g.drawRoundedRectangle (r, radius, 1.5f);
+    }
 
-    auto area = r.reduced (16.0f, 10.0f);
+    auto area = r.reduced (18.0f, 12.0f);
 
-    // Header: name, track (B), match gain
-    auto header = area.removeFromTop (22.0f);
+    // Header: dot and name, track (B), match gain badge
+    auto header = area.removeFromTop (24.0f);
     g.setColour (c);
-    g.fillEllipse (header.getX(), header.getCentreY() - 4.5f, 9.0f, 9.0f);
-    g.setFont (spaced (11.5f));
+    g.fillEllipse (header.getX(), header.getCentreY() - 5.5f, 11.0f, 11.0f);
+    const auto titleFont = spaced (12.5f);
+    g.setFont (titleFont);
     g.setColour (text);
-    const juce::String title = isRef ? "B  REFERENCE" : "A  MIX";
-    g.drawText (title, header.withTrimmedLeft (16.0f), juce::Justification::centredLeft);
+    const juce::String title = isRef ? "B   REFERENCE" : "A   MIX";
+    g.drawText (title, header.withTrimmedLeft (22.0f), juce::Justification::centredLeft);
 
     const bool gainActive = std::abs (gainDb) >= 0.05f;
-    g.setFont (mono (11.5f, true));
-    g.setColour (gainActive ? c : textFaint);
-    g.drawText ("MATCH " + formatDb (gainDb), header, juce::Justification::centredRight);
-
-    if (isRef)
+    const auto badgeText = "MATCH " + formatDb (gainDb);
+    const auto badgeFont = mono (12.0f, true);
+    const float badgeW = textWidth (badgeFont, badgeText) + 18.0f;
+    auto badge = header.removeFromRight (badgeW);
+    g.setFont (badgeFont);
+    if (gainActive)
     {
-        auto line = header.withTrimmedLeft (130.0f).withTrimmedRight (110.0f);
+        g.setColour (ochre);
+        g.fillRoundedRectangle (badge.withSizeKeepingCentre (badgeW, 22.0f), radius);
+        g.setColour (ink);
+    }
+    else
+    {
+        g.setColour (textFaint);
+    }
+    g.drawText (badgeText, badge, gainActive ? juce::Justification::centred : juce::Justification::centredRight);
+
+    if (isRef && trackName.isNotEmpty())
+    {
+        auto line = header.withTrimmedLeft (22.0f + textWidth (titleFont, title) + 16.0f).withTrimmedRight (12.0f);
         g.setFont (font (12.0f));
         g.setColour (textDim);
         const auto fileLoudness = std::isnan (trackLufs) ? juce::String() : "  (" + formatLufs (trackLufs) + " LUFS)";
         g.drawText (trackName + fileLoudness, line, juce::Justification::centredLeft, true);
     }
 
-    area.removeFromTop (6.0f);
-    auto stats = area.removeFromBottom (34.0f);
+    area.removeFromTop (4.0f);
+    auto stats = area.removeFromBottom (38.0f);
+    area.removeFromBottom (8.0f);
 
     // Left: integrated
-    auto left = area.removeFromLeft (area.getWidth() * 0.38f);
+    auto left = area.removeFromLeft (area.getWidth() * 0.36f);
     if (inactiveMessage.isNotEmpty())
     {
         g.setFont (font (13.0f));
@@ -146,24 +169,27 @@ void MeterPanel::paint (juce::Graphics& g)
     }
     else
     {
-        g.setFont (mono (juce::jmin (40.0f, left.getHeight() * 0.62f), true));
+        g.setFont (mono (juce::jmin (42.0f, left.getHeight() * 0.64f), true));
         g.setColour (text);
-        g.drawText (formatLufs (meter.integrated()), left.withTrimmedBottom (14.0f), juce::Justification::centredLeft);
-        g.setFont (spaced (9.5f));
+        g.drawText (formatLufs (meter.integrated()), left.withTrimmedBottom (16.0f), juce::Justification::centredLeft);
+        g.setFont (spaced (10.0f));
         g.setColour (textDim);
-        g.drawText ("LUFS INTEGRATED", left.removeFromBottom (14.0f), juce::Justification::centredLeft);
+        g.drawText ("LUFS INTEGRATED", left.removeFromBottom (16.0f), juce::Justification::centredLeft);
     }
 
     // Right: momentary + short-term bars
-    area.removeFromLeft (12.0f);
+    area.removeFromLeft (14.0f);
     const float barH = 28.0f;
-    const float gap = juce::jmax (4.0f, (area.getHeight() - 2.0f * barH) / 3.0f);
+    const float gap = juce::jmax (2.0f, (area.getHeight() - 2.0f * barH) / 3.0f);
     area.removeFromTop (gap);
     drawBar (g, area.removeFromTop (barH), "Momentary", meter.momentary(), meter.maxMomentaryValue(), c);
     area.removeFromTop (gap);
     drawBar (g, area.removeFromTop (barH), "Short-term", meter.shortTerm(), meter.maxShortTermValue(), c);
 
-    // Bottom: stats in one row
+    // Bottom: stats in one row under a hairline, with hairlines between the cells
+    g.setColour (outline);
+    g.drawHorizontalLine ((int) stats.getY(), stats.getX(), stats.getRight());
+    stats.removeFromTop (6.0f);
     const float integrated = meter.integrated();
     const float peak = truePeakDb;
     const juce::String values[] = {
@@ -177,11 +203,17 @@ void MeterPanel::paint (juce::Graphics& g)
     for (int i = 0; i < 4; ++i)
     {
         auto cell = stats.withX (stats.getX() + cellW * (float) i).withWidth (cellW);
-        g.setFont (spaced (9.0f));
+        if (i > 0)
+        {
+            g.setColour (outline);
+            g.drawVerticalLine ((int) cell.getX(), cell.getY() + 2.0f, cell.getBottom() - 2.0f);
+            cell.removeFromLeft (12.0f);
+        }
+        g.setFont (spaced (9.5f));
         g.setColour (textDim);
         g.drawText (labels[i], cell.removeFromTop (14.0f), juce::Justification::centredLeft);
         g.setFont (mono (13.0f, true));
-        g.setColour (i == 1 && peak > -1.0f ? (peak > 0.0f ? bad : warn) : text);
+        g.setColour (i == 1 && peak > -1.0f ? (peak > 0.0f ? ref : warn) : text);
         g.drawText (values[i], cell, juce::Justification::centredLeft);
     }
 }
@@ -192,20 +224,44 @@ void MeterPanel::paint (juce::Graphics& g)
 
 void ReferenceList::refresh()
 {
+    const auto before = entries.size();
     entries = library.getEntries();
     activeId = library.getActiveId();
     colours = assignCurveColours (entries, activeId);
+    if (entries.size() != before && onLayoutChange) onLayoutChange();
     repaint();
 }
 
+int ReferenceList::rowHeight() const
+{
+    if (entries.empty()) return kMaxRow;
+    return juce::jlimit (kMinRow, kMaxRow, (getHeight() - kHeader - 44) / (int) entries.size());
+}
+
+int ReferenceList::contentHeight() const
+{
+    return kHeader + rowHeight() * (int) entries.size();
+}
+
+juce::Rectangle<int> ReferenceList::rowBounds (int row) const
+{
+    return { 0, kHeader + row * rowHeight(), getWidth(), rowHeight() };
+}
+
+// Hit areas on the title line of a row: [dot] name ... [C] lufs [x]
 juce::Rectangle<int> ReferenceList::visibleBounds (int row) const
 {
-    return rowBounds (row).withTrimmedRight (30 + 64 + 24).removeFromRight (22).reduced (3, 11);
+    return rowBounds (row).withHeight (32).withTrimmedLeft (10).withWidth (22).reduced (2, 7);
+}
+
+juce::Rectangle<int> ReferenceList::removeBounds (int row) const
+{
+    return rowBounds (row).withHeight (32).removeFromRight (34).reduced (8, 7);
 }
 
 juce::Rectangle<int> ReferenceList::corridorBounds (int row) const
 {
-    return rowBounds (row).withTrimmedRight (30 + 64).removeFromRight (22).reduced (3, 11);
+    return rowBounds (row).withHeight (32).withTrimmedRight (34 + 56).removeFromRight (24).reduced (2, 8);
 }
 
 juce::String ReferenceList::getTooltip()
@@ -220,140 +276,223 @@ juce::String ReferenceList::getTooltip()
     return {};
 }
 
-juce::Rectangle<int> ReferenceList::rowBounds (int row) const
-{
-    return { 0, kHeader + row * kRow, getWidth(), kRow };
-}
-
-juce::Rectangle<int> ReferenceList::removeBounds (int row) const
-{
-    return rowBounds (row).removeFromRight (30).reduced (4);
-}
-
 int ReferenceList::rowAt (int y) const
 {
     if (y < kHeader) return -1;
-    const int row = (y - kHeader) / kRow;
+    const int row = (y - kHeader) / rowHeight();
     return row < (int) entries.size() ? row : -1;
+}
+
+void ReferenceList::drawThumbnail (juce::Graphics& g, juce::Rectangle<float> a, const ReferenceEntry& e) const
+{
+    // Min/max envelope of the whole file; before the overview exists (a restored session),
+    // fall back to the short-term loudness history mirrored around the centre line.
+    const int columns = juce::jmax (8, (int) (a.getWidth() / 1.5f));
+    const float mid = a.getCentreY(), half = a.getHeight() * 0.5f;
+    bool any = false;
+    std::vector<float> upper ((size_t) columns, 0.0f), lower ((size_t) columns, 0.0f), average ((size_t) columns, 0.0f);
+
+    if (e.overview != nullptr && ! e.overview->maximum.empty())
+    {
+        const auto& mx = e.overview->maximum;
+        const auto& mn = e.overview->minimum;
+        const size_t n = mx.size();
+        for (int c = 0; c < columns; ++c)
+        {
+            const size_t i0 = n * (size_t) c / (size_t) columns, i1 = juce::jmax (i0 + 1, n * (size_t) (c + 1) / (size_t) columns);
+            float hiV = 0.0f, loV = 0.0f, sum = 0.0f;
+            int count = 0;
+            for (size_t i = i0; i < i1 && i < n; ++i)
+            {
+                hiV = juce::jmax (hiV, mx[i]); loV = juce::jmin (loV, mn[i]);
+                sum += 0.5f * (mx[i] - mn[i]); ++count;
+            }
+            upper[(size_t) c] = juce::jlimit (0.0f, 1.0f, hiV);
+            lower[(size_t) c] = juce::jlimit (0.0f, 1.0f, -loV);
+            average[(size_t) c] = juce::jlimit (0.0f, 1.0f, count > 0 ? 0.62f * sum / (float) count : 0.0f);
+        }
+        any = true;
+    }
+    else if (e.shortTermHistory != nullptr && ! e.shortTermHistory->empty())
+    {
+        const auto& h = *e.shortTermHistory;
+        const size_t n = h.size();
+        for (int c = 0; c < columns; ++c)
+        {
+            const float v = h[juce::jmin (n - 1, n * (size_t) c / (size_t) columns)];
+            const float level = std::isnan (v) ? 0.0f : juce::jlimit (0.0f, 1.0f, std::pow (10.0f, (v + 3.0f) / 20.0f));
+            upper[(size_t) c] = lower[(size_t) c] = level;
+            average[(size_t) c] = level * 0.6f;
+        }
+        any = true;
+    }
+
+    if (! any)
+    {
+        g.setColour (ink.withAlpha (0.25f));
+        g.drawHorizontalLine ((int) mid, a.getX(), a.getRight());
+        return;
+    }
+    // thin vertical strokes, one per column: peaks light, the average level solid
+    for (int c = 0; c < columns; ++c)
+    {
+        const float x = a.getX() + a.getWidth() * (float) c / (float) (columns - 1);
+        g.setColour (ink.withAlpha (0.38f));
+        g.fillRect (x, mid - upper[(size_t) c] * half, 1.0f, (upper[(size_t) c] + lower[(size_t) c]) * half + 1.0f);
+        g.setColour (ink.withAlpha (0.92f));
+        g.fillRect (x, mid - average[(size_t) c] * half, 1.0f, 2.0f * average[(size_t) c] * half + 1.0f);
+    }
 }
 
 void ReferenceList::paint (juce::Graphics& g)
 {
-    auto r = getLocalBounds().toFloat().reduced (0.5f);
-    g.setColour (background);
-    g.fillRoundedRectangle (r, radius);
-    g.setColour (dropHighlight ? ref : bodyLine);
-    g.drawRoundedRectangle (r, radius, dropHighlight ? 1.5f : 1.0f);
-
-    auto header = getLocalBounds().removeFromTop (kHeader).reduced (14, 0);
-    g.setFont (spaced (11.0f));
-    g.setColour (textDim);
+    // The sidebar sits on the ivory body: ink text, hairlines, a pale apricot selection
+    auto header = getLocalBounds().removeFromTop (kHeader).reduced (16, 0);
+    g.setFont (spaced (13.0f));
+    g.setColour (ink);
     g.drawText ("REFERENCES", header, juce::Justification::centredLeft);
+    g.setFont (mono (12.5f));
     g.drawText (juce::String ((int) entries.size()) + " / " + juce::String (ReferenceLibrary::kMaxReferences),
                 header, juce::Justification::centredRight);
+    g.setColour (bodyLine);
+    g.drawHorizontalLine (kHeader - 1, 0.0f, (float) getWidth());
 
     if (entries.empty())
     {
-        auto hint = getLocalBounds().withTrimmedTop (kHeader).reduced (14).toFloat();
+        auto hint = getLocalBounds().withTrimmedTop (kHeader).reduced (14).withTrimmedBottom (44).toFloat();
         juce::Path border;
-        border.addRoundedRectangle (hint, 8.0f);
+        border.addRoundedRectangle (hint, 6.0f);
         juce::Path dashed;
-        const float dashes[] = { 6.0f, 5.0f };
+        const float dashes[] = { 5.0f, 4.0f };
         juce::PathStrokeType (1.2f).createDashedStroke (dashed, border, dashes, 2);
-        g.setColour (dropHighlight ? ref : textFaint);
+        g.setColour (dropHighlight ? ref : ink.withAlpha (0.35f));
         g.fillPath (dashed);
 
-        g.setColour (textDim);
+        g.setColour (ink);
         g.setFont (font (14.0f, true));
         g.drawText ("Drop reference tracks here", hint.withTrimmedBottom (20.0f), juce::Justification::centred);
-        g.setFont (font (12.0f));
-        g.setColour (textFaint);
+        g.setFont (mono (11.5f));
+        g.setColour (inkDim);
         g.drawText ("WAV  AIFF  FLAC  MP3  OGG", hint.withTrimmedTop (24.0f), juce::Justification::centred);
         return;
     }
 
+    if (dropHighlight)
+    {
+        g.setColour (ref);
+        g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (2.0f), radius, 1.5f);
+    }
+
+    const int rowH = rowHeight();
+    const bool thumbnails = rowH >= 64;
+
     for (int i = 0; i < (int) entries.size(); ++i)
     {
         const auto& e = entries[(size_t) i];
-        auto row = rowBounds (i).reduced (6, 2);
+        auto row = rowBounds (i);
         const bool isActive = e.id == activeId;
 
         if (isActive || i == hoverRow)
         {
-            g.setColour (isActive ? panelHi.brighter (0.04f) : panelHi.withAlpha (0.6f));
-            g.fillRoundedRectangle (row.toFloat(), 6.0f);
+            g.setColour (isActive ? bodyTint : bodyLo.withAlpha (0.55f));
+            g.fillRect (row.reduced (0, 1));
         }
-        if (isActive)
+        if (i < (int) entries.size() - 1 && ! isActive && entries[(size_t) i + 1].id != activeId)
         {
-            g.setColour (ref);
-            g.fillRoundedRectangle (row.removeFromLeft (3).toFloat(), 1.5f);
+            g.setColour (bodyLine);
+            g.drawHorizontalLine (row.getBottom() - 1, 16.0f, (float) getWidth() - 16.0f);
         }
-        else row.removeFromLeft (3);
 
-        row.removeFromLeft (6);
-        g.setFont (mono (12.0f));
-        g.setColour (isActive ? ref : textFaint);
-        g.drawText (juce::String (i + 1), row.removeFromLeft (20), juce::Justification::centredLeft);
+        auto titleLine = row.withHeight (32).withTrimmedTop (2);
 
-        // right-hand side: loudness / status, then remove button on hover
+        // visibility dot
+        {
+            auto dot = visibleBounds (i).toFloat();
+            dot = dot.withSizeKeepingCentre (12.0f, 12.0f);
+            if (colours.count (e.id))
+            {
+                g.setColour (colours.at (e.id));
+                g.fillEllipse (dot);
+            }
+            else
+            {
+                g.setColour (inkDim);
+                g.drawEllipse (dot.reduced (0.75f), 1.4f);
+            }
+        }
+
+        // remove button on hover
         if (i == hoverRow)
         {
-            auto x = removeBounds (i).toFloat().reduced (6.0f);
-            g.setColour (textDim);
-            g.drawLine (x.getX(), x.getY(), x.getRight(), x.getBottom(), 1.5f);
-            g.drawLine (x.getRight(), x.getY(), x.getX(), x.getBottom(), 1.5f);
+            auto x = removeBounds (i).toFloat().reduced (5.0f);
+            g.setColour (inkDim);
+            g.drawLine (x.getX(), x.getY(), x.getRight(), x.getBottom(), 1.4f);
+            g.drawLine (x.getRight(), x.getY(), x.getX(), x.getBottom(), 1.4f);
         }
-        row.removeFromRight (28);
+        titleLine.removeFromRight (34);
 
-
+        // loudness / status
         juce::String right;
-        juce::Colour rightColour = textDim;
+        juce::Colour rightColour = ink;
         switch (e.status)
         {
             case ReferenceEntry::Status::Pending:
-            case ReferenceEntry::Status::Analysing: right = "analysing"; rightColour = textFaint; break;
-            case ReferenceEntry::Status::Error:     right = e.error; rightColour = bad; break;
+            case ReferenceEntry::Status::Analysing: right = juce::String (juce::CharPointer_UTF8 ("\xe2\x80\xa6")); rightColour = inkDim; break;
+            case ReferenceEntry::Status::Error:     right = "!"; rightColour = bad; break;
             case ReferenceEntry::Status::Ready:     right = formatLufs (e.integratedLufs); break;
         }
-        g.setFont (mono (12.0f, e.status == ReferenceEntry::Status::Ready));
+        g.setFont (mono (13.5f, true));
         g.setColour (rightColour);
-        const int rightW = e.status == ReferenceEntry::Status::Error ? 110 : 64;
-        g.drawText (right, row.removeFromRight (rightW), juce::Justification::centredRight, true);
+        g.drawText (right, titleLine.removeFromRight (56), juce::Justification::centredRight, true);
 
+        // corridor chip
         if (e.status != ReferenceEntry::Status::Error)
         {
-            // visibility dot + corridor toggle (drawn at their own bounds)
+            auto cb = corridorBounds (i).toFloat().withSizeKeepingCentre (17.0f, 15.0f);
+            g.setFont (font (10.0f, true));
+            if (e.inCorridor)
             {
-                auto vb = visibleBounds (i).toFloat();
-                const auto d = juce::jmin (vb.getWidth(), vb.getHeight());
-                auto dot = vb.withSizeKeepingCentre (d, d);
-                if (colours.count (e.id))
-                {
-                    g.setColour (colours.at (e.id));
-                    g.fillEllipse (dot);
-                }
-                else
-                {
-                    g.setColour (textFaint);
-                    g.drawEllipse (dot.reduced (0.75f), 1.5f);
-                }
-
-                auto cb = corridorBounds (i).toFloat();
-                g.setColour (e.inCorridor ? textDim : textFaint.withAlpha (0.6f));
-                g.setFont (font (10.0f, true));
-                if (e.inCorridor)
-                    g.fillRoundedRectangle (cb.withSizeKeepingCentre (d + 4.0f, d), 3.0f);
-                else
-                    g.drawRoundedRectangle (cb.withSizeKeepingCentre (d + 4.0f, d), 3.0f, 1.0f);
-                g.setColour (e.inCorridor ? panel : textFaint);
-                g.drawText ("C", cb, juce::Justification::centred);
+                g.setColour (bodyLine.withAlpha (0.8f));
+                g.fillRoundedRectangle (cb, 2.5f);
+                g.setColour (ink.withAlpha (0.45f));
+                g.drawRoundedRectangle (cb, 2.5f, 1.0f);
+                g.setColour (ink);
             }
-            row.removeFromRight (48);
+            else
+            {
+                g.setColour (ink.withAlpha (0.22f));
+                g.drawRoundedRectangle (cb, 2.5f, 1.0f);
+                g.setColour (ink.withAlpha (0.3f));
+            }
+            g.drawText ("C", cb, juce::Justification::centred);
         }
+        titleLine.removeFromRight (30);
 
-        g.setFont (font (13.5f, isActive));
-        g.setColour (isActive ? text : text.withAlpha (0.82f));
-        g.drawText (e.name, row.withTrimmedRight (8), juce::Justification::centredLeft, true);
+        titleLine.removeFromLeft (38);
+        g.setFont (font (14.5f, isActive));
+        g.setColour (ink);
+        g.drawText (e.name, titleLine.withTrimmedRight (6), juce::Justification::centredLeft, true);
+
+        if (thumbnails)
+        {
+            auto wave = row.withTrimmedTop (34).withTrimmedBottom (10).reduced (16, 0).toFloat();
+            if (e.status == ReferenceEntry::Status::Error)
+            {
+                g.setFont (font (12.0f));
+                g.setColour (bad);
+                g.drawText (e.error, wave, juce::Justification::centredLeft, true);
+            }
+            else if (e.status != ReferenceEntry::Status::Ready)
+            {
+                g.setFont (font (12.0f));
+                g.setColour (inkDim);
+                g.drawText ("Analysing...", wave, juce::Justification::centredLeft, true);
+            }
+            else
+            {
+                drawThumbnail (g, wave, e);
+            }
+        }
     }
 }
 
@@ -413,7 +552,7 @@ void ReferenceList::mouseDrag (const juce::MouseEvent& e)
     if (dragId == 0 || e.getDistanceFromDragStart() < 5)
         return;
 
-    const int target = juce::jlimit (0, (int) entries.size() - 1, (e.y - kHeader) / kRow);
+    const int target = juce::jlimit (0, (int) entries.size() - 1, (e.y - kHeader) / rowHeight());
     const auto it = std::find_if (entries.begin(), entries.end(), [this] (const ReferenceEntry& x) { return x.id == dragId; });
     if (it != entries.end() && (int) std::distance (entries.begin(), it) != target)
     {
@@ -477,8 +616,8 @@ LuppEditor::LuppEditor (LuppProcessor& p)
 
     // Loudness matching
     matchLabel.setText ("MATCH", juce::dontSendNotification);
-    matchLabel.setColour (juce::Label::textColourId, inkDim);
-    matchLabel.setFont (spaced (10.5f));
+    matchLabel.setColour (juce::Label::textColourId, ink);
+    matchLabel.setFont (spaced (11.0f));
     matchLabel.setJustificationType (juce::Justification::centredRight);
     addAndMakeVisible (matchLabel);
 
@@ -494,14 +633,14 @@ LuppEditor::LuppEditor (LuppProcessor& p)
     targetAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.params, ParamIDs::target, targetSlider);
 
     // Reference sync offset
-    offsetLabel.setText ("Reference starts at", juce::dontSendNotification);
-    offsetLabel.setColour (juce::Label::textColourId, inkDim);
-    offsetLabel.setFont (font (12.0f));
+    offsetLabel.setText ("START OFFSET", juce::dontSendNotification);
+    offsetLabel.setColour (juce::Label::textColourId, ink);
+    offsetLabel.setFont (spaced (10.5f));
     addAndMakeVisible (offsetLabel);
 
     offsetSlider.setSliderStyle (juce::Slider::LinearBar);
     offsetSlider.setTextValueSuffix (" s");
-        offsetSlider.setTooltip ("Project time where the reference track starts playing");
+    offsetSlider.setTooltip ("Project time where the reference track starts playing");
     addAndMakeVisible (offsetSlider);
     offsetAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.params, ParamIDs::offset, offsetSlider);
 
@@ -517,6 +656,8 @@ LuppEditor::LuppEditor (LuppProcessor& p)
     };
     addAndMakeVisible (alignButton);
 
+    addButton.getProperties().set ("flat", true);
+    addButton.setTooltip ("Add reference tracks (or drop files on the list)");
     addButton.onClick = [this] { openFileChooser(); };
     addAndMakeVisible (addButton);
 
@@ -547,6 +688,7 @@ LuppEditor::LuppEditor (LuppProcessor& p)
     addAndMakeVisible (saveImageButton);
 
     refList.onRelink = [this] (int id) { relinkReference (id); };
+    refList.onLayoutChange = [this] { resized(); };
 
     proc.library.addChangeListener (this);
     refList.refresh();
@@ -584,79 +726,111 @@ void LuppEditor::paint (juce::Graphics& g)
 {
     g.fillAll (body);
 
-    // Top bar: the "front panel" strip
-    g.setColour (bodyHi.interpolatedWith (body, 0.5f));
-    g.fillRect (topBar);
+    // Top bar: a slim instrument strip under a hairline
     g.setColour (bodyLine);
     g.drawHorizontalLine (topBar.getBottom() - 1, 0.0f, (float) getWidth());
+    for (int x : topSeparators)
+        g.drawVerticalLine (x, (float) topBar.getY() + 14.0f, (float) topBar.getBottom() - 14.0f);
 
-    // Logo: letter-spaced capitals with an orange dot, the way a model name sits on a hi-fi front
-    auto logo = topBar.withTrimmedLeft (22).withWidth (220).reduced (0, 10);
-    const auto logoFont = juce::Font (juce::FontOptions().withTypeface (typeface (1)).withHeight (19.0f).withKerningFactor (0.22f));
-    g.setFont (logoFont);
-    g.setColour (ink);
-    const juce::String name ("L.U.P.P");
-    g.drawText (name, logo.removeFromTop (20), juce::Justification::bottomLeft);
-    const float nameW = juce::GlyphArrangement::getStringWidth (logoFont, name);
-    g.setColour (accent);
-    g.fillEllipse ((float) logo.getX() + nameW + 3.0f, (float) logo.getY() - 8.0f, 6.0f, 6.0f);
-    g.setFont (spaced (8.5f, false));
-    g.setColour (inkDim);
-    g.drawText ("LEVEL, UNITY & PRECISION", logo.withTrimmedTop (2), juce::Justification::topLeft);
+    // Logo: the three-leaf mark, L.U.P.P. in spaced capitals and the maker underneath
+    {
+        auto logo = topBar.withTrimmedLeft (22).withWidth (240).toFloat();
+        drawLeafMark (g, logo.removeFromLeft (38.0f).withSizeKeepingCentre (38.0f, 38.0f));
+        logo.removeFromLeft (12.0f);
+        auto lines = logo.withSizeKeepingCentre (logo.getWidth(), 36.0f);
+        g.setFont (juce::Font (juce::FontOptions().withTypeface (typeface (1)).withHeight (24.0f).withKerningFactor (0.2f)));
+        g.setColour (ink);
+        g.drawText ("L.U.P.P.", lines.removeFromTop (23.0f), juce::Justification::centredLeft);
+        g.setFont (spaced (9.5f, true));
+        g.setColour (ink.withAlpha (0.8f));
+        g.drawText ("LITTLE RED CABIN", lines.withTrimmedTop (2.0f), juce::Justification::topLeft);
+    }
 
-    // Status bar: a small recessed display
+    // Sidebar: same ivory, a hairline to the workspace and one above its anchor controls
     g.setColour (bodyLine);
-    g.drawHorizontalLine (statusBar.getY(), 0.0f, (float) getWidth());
-    auto lcd = statusBar.reduced (16, 7).withTrimmedRight (240).toFloat();
-    g.setColour (background);
-    g.fillRoundedRectangle (lcd, radius);
+    g.drawVerticalLine (sidebar.getRight(), (float) sidebar.getY(), (float) sidebar.getBottom());
+    g.drawHorizontalLine (sidebarControls.getY(), (float) sidebar.getX() + 16.0f, (float) sidebar.getRight() - 16.0f);
+
+    // Transport row: where the reference is, under a hairline
+    g.drawHorizontalLine (statusBar.getY(), (float) statusBar.getX(), (float) statusBar.getRight());
+    auto row = statusBar.withTrimmedTop (1).toFloat();
+    const auto buttonsLeft = (float) saveImageButton.getX();
+    g.drawVerticalLine ((int) buttonsLeft - 14, row.getY() + 10.0f, row.getBottom() - 10.0f);
+    auto info = row.withRight (buttonsLeft - 28.0f);
+
     const bool playing = proc.hostPlaying.load();
-    auto ledArea = juce::Rectangle<float> (lcd.getX() + 10.0f, lcd.getCentreY() - 3.0f, 6.0f, 6.0f);
-    g.setColour (playing ? mix : textFaint);
-    g.fillEllipse (ledArea);
-    g.setFont (mono (11.5f));
-    g.setColour (playing ? text : textDim);
-    g.drawText (statusText, lcd.withTrimmedLeft (24.0f).withTrimmedRight (8.0f), juce::Justification::centredLeft, true);
+    auto led = info.removeFromLeft (14.0f).withSizeKeepingCentre (8.0f, 8.0f);
+    g.setColour (playing ? mix.darker (0.15f) : ink.withAlpha (0.25f));
+    g.fillEllipse (led);
+    info.removeFromLeft (8.0f);
+
+    if (transportTime.isNotEmpty() && statusText.isEmpty())
+    {
+        const auto timeFont = mono (14.0f, true);
+        g.setFont (timeFont);
+        g.setColour (ink);
+        const float w = textWidth (timeFont, transportTime) + 20.0f;
+        g.drawText (transportTime, info.removeFromLeft (w), juce::Justification::centredLeft);
+        if (transportProgress >= 0.0f)
+        {
+            // a read-only position line: sage up to the playhead, a fine rule after it
+            auto line = info.withSizeKeepingCentre (info.getWidth(), 3.0f);
+            g.setColour (bodyLine);
+            g.fillRoundedRectangle (line, 1.5f);
+            g.setColour (mix.darker (0.1f));
+            g.fillRoundedRectangle (line.withWidth (line.getWidth() * transportProgress), 1.5f);
+        }
+    }
+    else
+    {
+        g.setFont (font (13.0f));
+        g.setColour (inkDim);
+        g.drawText (statusText, info, juce::Justification::centredLeft, true);
+    }
 }
 
 void LuppEditor::resized()
 {
     auto r = getLocalBounds();
-    topBar = r.removeFromTop (54);
-    statusBar = r.removeFromBottom (38);
+    topBar = r.removeFromTop (64);
+    topSeparators.clear();
 
-    // Top bar controls
+    // Top bar controls: logo | monitor keys | blind test | match | help
     {
-        auto bar = topBar.reduced (16, 12);
-        bar.removeFromLeft (210);
+        auto bar = topBar.reduced (18, 15);
+        bar.removeFromLeft (232);
+        topSeparators.push_back (bar.getX() - 16);
 
-        auto right = bar.removeFromRight (380);
-        targetSlider.setBounds (right.removeFromRight (120));
-        right.removeFromRight (8);
-        matchBox.setBounds (right.removeFromRight (140));
-        right.removeFromRight (8);
-        matchLabel.setBounds (right.removeFromRight (60));
+        helpButton.setBounds (bar.removeFromRight (34));
+        bar.removeFromRight (16);
+        topSeparators.push_back (bar.getRight());
+        bar.removeFromRight (16);
 
-        helpButton.setBounds (bar.removeFromRight (30));
-        bar.removeFromRight (6);
-        blindButton.setBounds (bar.removeFromRight (86));
-        bar.removeFromRight (10);
+        targetSlider.setBounds (bar.removeFromRight (124));
+        bar.removeFromRight (8);
+        matchBox.setBounds (bar.removeFromRight (juce::jlimit (124, 150, getWidth() / 10)));
+        bar.removeFromRight (8);
+        matchLabel.setBounds (bar.removeFromRight (56));
+        bar.removeFromRight (12);
+        topSeparators.push_back (bar.getRight());
+        bar.removeFromRight (16);
 
-        const int bw = 58;
-        auto monitorArea = bar.withSizeKeepingCentre (bw * monitorButtons.size() + 4 * (monitorButtons.size() - 1), bar.getHeight());
-        for (auto* b : monitorButtons)
+        blindButton.setBounds (bar.removeFromRight (keyWidth (blindButton.getButtonText(), 36)));
+        bar.removeFromRight (16);
+        topSeparators.push_back (bar.getRight());
+
+        bar.removeFromLeft (8);
+        const int bw = juce::jlimit (44, 76, (bar.getWidth() - 24) / monitorButtons.size());
+        const int n = monitorButtons.size();
+        for (int i = 0; i < n; ++i)
         {
-            b->setBounds (monitorArea.removeFromLeft (bw));
-            monitorArea.removeFromLeft (4);
+            auto* b = monitorButtons[i];
+            b->setConnectedEdges ((i > 0 ? juce::Button::ConnectedOnLeft : 0) | (i < n - 1 ? juce::Button::ConnectedOnRight : 0));
+            b->setBounds (bar.removeFromLeft (bw));
+            bar.removeFromLeft (-1);
         }
     }
 
-    {
-        auto sb = statusBar.reduced (16, 6);
-        resetButton.setBounds (sb.removeFromRight (120));
-        sb.removeFromRight (8);
-        saveImageButton.setBounds (sb.removeFromRight (100));
-    }
     if (sizeRestored)
     {
         proc.params.state.setProperty ("editorW", getWidth(), nullptr);
@@ -664,32 +838,42 @@ void LuppEditor::resized()
     }
     helpOverlay.setBounds (getLocalBounds());
 
-    auto content = r.reduced (16);
+    // Left: the references sidebar, full height
+    sidebar = r.removeFromLeft (juce::jlimit (250, 360, getWidth() * 21 / 100));
+    {
+        auto s = sidebar;
+        auto controls = s.removeFromBottom (102);
+        sidebarControls = controls;
+        controls = controls.reduced (16, 14);
+        alignButton.setBounds (controls.removeFromTop (32));
+        controls.removeFromTop (10);
+        auto offsetRow = controls.removeFromTop (30);
+        offsetLabel.setBounds (offsetRow.removeFromLeft (offsetRow.getWidth() / 2));
+        offsetSlider.setBounds (offsetRow);
 
-    // Left column: references
-    auto left = content.removeFromLeft (juce::jlimit (260, 400, getWidth() * 30 / 100));
-    content.removeFromLeft (16);
+        refList.setBounds (s);
+        const int listBottom = juce::jmin (refList.getY() + refList.contentHeight() + 6, s.getBottom() - 40);
+        addButton.setBounds (s.getX() + 10, refList.getEntriesCount() == 0 ? s.getBottom() - 44 : listBottom, 200, 34);
+    }
 
-    auto offsetRow = left.removeFromBottom (30);
-    left.removeFromBottom (8);
-    auto addRow = left.removeFromBottom (30);
-    left.removeFromBottom (10);
-    refList.setBounds (left);
+    // Right: the workspace with A/B, tabs, page, meters and the transport row
+    auto work = r.withTrimmedLeft (1);
+    statusBar = work.removeFromBottom (52).reduced (16, 0);
+    {
+        auto sb = statusBar.reduced (0, 9);
+        resetButton.setBounds (sb.removeFromRight (keyWidth (resetButton.getButtonText(), 40)));
+        sb.removeFromRight (10);
+        saveImageButton.setBounds (sb.removeFromRight (keyWidth (saveImageButton.getButtonText(), 40)));
+    }
 
-    addButton.setBounds (addRow.removeFromLeft (90));
-    alignButton.setBounds (addRow.removeFromRight (150));
+    auto content = work.reduced (16, 0).withTrimmedTop (14);
+    abSwitch.setBounds (content.removeFromTop (52));
+    content.removeFromTop (6);
+    tabs.setBounds (content.removeFromTop (44));
+    content.removeFromTop (4);
 
-    offsetLabel.setBounds (offsetRow.removeFromLeft (130));
-    offsetSlider.setBounds (offsetRow);
-
-    // Right: A/B switch, analyser, meters
-    abSwitch.setBounds (content.removeFromTop (60));
-    content.removeFromTop (12);
-
-    auto meters = content.removeFromBottom (150);
+    auto meters = content.removeFromBottom (158);
     content.removeFromBottom (12);
-    tabs.setBounds (content.removeFromTop (40));
-    content.removeFromTop (8);
     for (int i = 0; i < ViewSettings::kNumPages; ++i)
         pageFor (i)->setBounds (content);
 
@@ -874,9 +1058,11 @@ void LuppEditor::updateTrackInfo()
         if (e.id == active)
         {
             refPanel.setTrackInfo (e.name, e.hasLoudness() ? e.integratedLufs : std::numeric_limits<float>::quiet_NaN());
+            abSwitch.setReferenceName (e.name);
             return;
         }
     refPanel.setTrackInfo ({}, std::numeric_limits<float>::quiet_NaN());
+    abSwitch.setReferenceName ({});
 }
 
 void LuppEditor::timerCallback()
@@ -905,6 +1091,8 @@ void LuppEditor::timerCallback()
         if (e.id == activeId) lengthSeconds = e.lengthSeconds;
 
     juce::String refMessage;
+    transportTime.clear();
+    transportProgress = -1.0f;
     if (activeId == 0)
     {
         refMessage = "Drop a reference track in the list to the left";
@@ -922,9 +1110,12 @@ void LuppEditor::timerCallback()
     else
     {
         const double pos = proc.refPositionSeconds.load();
-        statusText = juce::String (juce::CharPointer_UTF8 ("\xe2\x96\xb6  Reference ")) + formatTime (pos) + " / " + formatTime (lengthSeconds);
+        statusText.clear();
+        transportTime = formatTime (pos) + " / " + formatTime (lengthSeconds);
+        if (lengthSeconds > 0.0)
+            transportProgress = (float) juce::jlimit (0.0, 1.0, pos / lengthSeconds);
         if (pos > lengthSeconds && lengthSeconds > 0.0)
-            statusText << "   (past the end of the reference)";
+            statusText = "Reference " + transportTime + "  (past the end of the reference)";
     }
     refPanel.setInactiveMessage (refMessage);
     if (juce::Time::getMillisecondCounter() < flashUntil)

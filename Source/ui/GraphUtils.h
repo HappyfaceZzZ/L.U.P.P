@@ -86,7 +86,7 @@ inline void freqGrid (juce::Graphics& g, juce::Rectangle<float> a, bool labels =
         {
             const float f = decade * (float) m;
             if (f < SpectrumCore::kMinHz || f > SpectrumCore::kMaxHz) continue;
-            g.setColour (juce::Colours::white.withAlpha (m == 1 ? 0.09f : 0.035f));
+            g.setColour (theme::text.withAlpha (m == 1 ? 0.09f : 0.035f));
             g.drawVerticalLine ((int) xForFreq (f, a), a.getY(), a.getBottom());
         }
     if (! labels) return;
@@ -109,7 +109,7 @@ inline void valueLines (juce::Graphics& g, juce::Rectangle<float> a, const YMap&
     {
         const float yy = y (v);
         const bool strong = ! std::isnan (emphasise) && std::abs (v - emphasise) < 1.0e-4f;
-        g.setColour (juce::Colours::white.withAlpha (strong ? 0.16f : 0.045f));
+        g.setColour (theme::text.withAlpha (strong ? 0.16f : 0.045f));
         g.drawHorizontalLine ((int) yy, a.getX(), a.getRight());
         g.setColour (theme::textFaint.brighter (0.3f));
         g.drawText (label, juce::Rectangle<float> (a.getRight() - 40.0f, yy - 7.0f, 36.0f, 14.0f), juce::Justification::centredRight);
@@ -167,7 +167,7 @@ inline void timeGrid (juce::Graphics& g, juce::Rectangle<float> a, double t0, do
     for (double t = std::ceil (t0 / step) * step; t <= t1; t += step)
     {
         const float x = a.getX() + a.getWidth() * (float) ((t - t0) / span);
-        g.setColour (juce::Colours::white.withAlpha (0.05f));
+        g.setColour (theme::text.withAlpha (0.05f));
         g.drawVerticalLine ((int) x, a.getY(), a.getBottom());
         g.setColour (theme::textFaint.brighter (0.3f));
         g.drawText (timeText (t), juce::Rectangle<float> (x + 3.0f, a.getBottom() - 16.0f, 44.0f, 14.0f), juce::Justification::centredLeft);
@@ -176,9 +176,14 @@ inline void timeGrid (juce::Graphics& g, juce::Rectangle<float> a, double t0, do
 
 inline void title (juce::Graphics& g, juce::Rectangle<float> a, const juce::String& text)
 {
-    g.setFont (theme::font (11.5f, true));
+    const auto f = theme::spaced (10.5f);
+    auto line = a.reduced (10.0f, 8.0f).removeFromTop (14.0f);
+    const float w = juce::jmin (line.getWidth(), theme::textWidth (f, text) + 12.0f);
+    g.setColour (theme::background.withAlpha (0.82f));
+    g.fillRect (line.withWidth (w).expanded (4.0f, 2.0f));
+    g.setFont (f);
     g.setColour (theme::textDim);
-    g.drawText (text, a.reduced (10.0f, 8.0f).removeFromTop (14.0f), juce::Justification::centredLeft);
+    g.drawText (text, line, juce::Justification::centredLeft);
 }
 
 inline void message (juce::Graphics& g, juce::Rectangle<float> a, const juce::String& text)

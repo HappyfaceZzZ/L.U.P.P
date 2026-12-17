@@ -6,7 +6,6 @@ namespace lupp
 namespace
 {
     constexpr float kNormaliseTo = -14.0f;
-    const juce::Colour extraColours[] = { juce::Colour (0xffb9a3ff), juce::Colour (0xff6fb7e8), juce::Colour (0xffe8d5a8) };
 }
 
 ViewSettings ViewSettings::load (const juce::ValueTree& s)
@@ -50,7 +49,7 @@ std::map<int, juce::Colour> assignCurveColours (const std::vector<ReferenceEntry
         if (e.id == activeId)
             colours[e.id] = theme::ref;
         else if (e.visible && extra < ReferenceLibrary::kMaxExtraVisible)
-            colours[e.id] = extraColours[extra++];
+            colours[e.id] = theme::extraCurveColours[extra++];
     }
     return colours;
 }

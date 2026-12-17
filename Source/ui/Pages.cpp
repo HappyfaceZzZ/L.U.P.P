@@ -8,8 +8,6 @@ using namespace theme;
 
 namespace
 {
-    const juce::Colour cueColours[] = { juce::Colour (0xfff2c14e), juce::Colour (0xff8bd17c), juce::Colour (0xffb9a3ff), juce::Colour (0xffedeae3) };
-
     // Draws a series on a timeline [t0, t1]; value (t) returns NaN for gaps
     void timelineSeries (juce::Graphics& g, juce::Rectangle<float> a, double t0, double t1,
                          const std::function<float (double)>& value, const graph::YMap& y,
@@ -128,100 +126,28 @@ juce::Rectangle<float> PageTabs::tabBounds (int i) const
     return { w * (float) i, 0.0f, w, (float) getHeight() };
 }
 
-void PageTabs::drawIcon (juce::Graphics& g, int page, juce::Rectangle<float> r, juce::Colour c)
-{
-    g.setColour (c);
-    const float cx = r.getCentreX(), cy = r.getCentreY(), w = r.getWidth(), h = r.getHeight();
-    switch (page)
-    {
-        case ViewSettings::Compare:
-            for (int i = 0; i < 5; ++i)
-            {
-                const float v = std::sin ((float) i * 1.7f + 0.4f);
-                const float x = r.getX() + w * ((float) i + 0.5f) / 5.0f;
-                g.fillRoundedRectangle (x - 2.0f, juce::jmin (cy, cy - v * h * 0.45f), 4.0f, juce::jmax (1.5f, std::abs (v) * h * 0.45f), 1.0f);
-            }
-            g.setColour (c.withAlpha (0.5f));
-            g.drawLine (r.getX(), cy, r.getRight(), cy, 1.0f);
-            break;
-        case ViewSettings::Playback:
-            for (int i = 0; i < 9; ++i)
-            {
-                const float hh = h * (0.25f + 0.75f * std::abs (std::sin ((float) i * 1.3f)));
-                g.fillRect (r.getX() + w * (float) i / 9.0f, cy - hh * 0.5f, w / 13.0f, hh);
-            }
-            break;
-        case ViewSettings::Spectrum:
-        {
-            juce::Path p;
-            p.startNewSubPath (r.getX(), r.getBottom());
-            for (int i = 0; i <= 12; ++i)
-                p.lineTo (r.getX() + w * (float) i / 12.0f, r.getBottom() - h * (0.35f + 0.5f * std::exp (-std::pow (((float) i - 4.0f) / 3.0f, 2.0f)) + 0.1f * std::sin ((float) i)));
-            p.lineTo (r.getRight(), r.getBottom());
-            p.closeSubPath();
-            g.setColour (c.withAlpha (0.35f));
-            g.fillPath (p);
-            g.setColour (c);
-            g.strokePath (p, juce::PathStrokeType (1.2f));
-            break;
-        }
-        case ViewSettings::Correlation:
-            g.drawLine (r.getX(), cy, r.getRight(), cy, 1.0f);
-            for (int i = 0; i < 7; ++i)
-            {
-                const float v = std::sin ((float) i * 0.9f) * 0.8f;
-                const float x = r.getX() + w * ((float) i + 0.5f) / 7.0f;
-                g.fillRect (x - 1.5f, juce::jmin (cy, cy - v * h * 0.5f), 3.0f, std::abs (v) * h * 0.5f);
-            }
-            break;
-        case ViewSettings::Stereo:
-            g.drawEllipse (r.withSizeKeepingCentre (h, h), 1.2f);
-            g.drawLine (cx, r.getY(), cx, r.getBottom(), 1.0f);
-            g.fillEllipse (juce::Rectangle<float> (h * 0.35f, h * 0.6f).withCentre ({ cx, cy }));
-            break;
-        case ViewSettings::Dynamics:
-        {
-            juce::Path p;
-            for (int i = 0; i <= 16; ++i)
-            {
-                const float x = r.getX() + w * (float) i / 16.0f;
-                const float y = cy - (i % 2 ? 1.0f : -1.0f) * h * 0.45f * (0.3f + 0.7f * std::abs (std::sin ((float) i * 0.5f)));
-                if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
-            }
-            g.strokePath (p, juce::PathStrokeType (1.2f));
-            break;
-        }
-        case ViewSettings::Loudness:
-            for (int i = 0; i < 3; ++i)
-            {
-                const float bh = h * (0.45f + 0.25f * (float) i);
-                g.fillRoundedRectangle (cx - w * 0.3f + (float) i * w * 0.22f, r.getBottom() - bh, w * 0.14f, bh, 1.5f);
-            }
-            break;
-        default: break;
-    }
-}
-
 void PageTabs::paint (juce::Graphics& g)
 {
-    // A row of keys on the body; the selected page is the pressed (dark) key with an orange mark
+    // Text tabs on the body: the selected page in bold ink over a coral underline
+    g.setColour (bodyLine);
+    g.fillRect (0.0f, (float) getHeight() - 1.0f, (float) getWidth(), 1.0f);
     for (int i = 0; i < ViewSettings::kNumPages; ++i)
     {
-        auto t = tabBounds (i).reduced (2.0f, 3.0f);
+        auto t = tabBounds (i);
         const bool selected = data.view.page == i;
-        drawKey (g, t, selected, hoverTab == i && ! selected, false);
+        g.setFont (selected ? spaced (12.5f, true) : spaced (12.5f, false));
+        g.setColour (selected || hoverTab == i ? ink : ink.withAlpha (0.78f));
+        g.drawText (juce::String (name (i)).toUpperCase(), t.withTrimmedBottom (4.0f), juce::Justification::centred, true);
         if (selected)
         {
             g.setColour (accent);
-            g.fillRect (t.getX() + 10.0f, t.getBottom() - 4.0f, 14.0f, 2.0f);
+            g.fillRect (t.getX() + 8.0f, t.getBottom() - 3.0f, t.getWidth() - 16.0f, 3.0f);
         }
-        auto inner = t.reduced (4.0f, 3.0f);
-        const auto c = selected ? text : ink;
-        auto iconArea = inner.removeFromLeft (juce::jmin (40.0f, inner.getWidth() * 0.3f)).withSizeKeepingCentre (24.0f, 15.0f);
-        drawIcon (g, i, iconArea, selected ? text : inkDim);
-        g.setFont (medium (12.5f));
-        g.setColour (c);
-        g.drawText (name (i), inner.withTrimmedLeft (4.0f), juce::Justification::centredLeft, true);
+        else if (hoverTab == i)
+        {
+            g.setColour (bodyLine);
+            g.fillRect (t.getX() + 8.0f, t.getBottom() - 3.0f, t.getWidth() - 16.0f, 3.0f);
+        }
     }
 }
 
@@ -274,9 +200,8 @@ void Page::addSourceControls()
 
 void Page::layoutSourceControls (juce::Rectangle<int>& bar)
 {
-    averageButton.setBounds (bar.removeFromLeft (68)); bar.removeFromLeft (4);
-    liveButton.setBounds (bar.removeFromLeft (46));    bar.removeFromLeft (10);
-    smoothBox.setBounds (bar.removeFromRight (84));    bar.removeFromRight (6);
+    layoutSegmented (bar, { { &averageButton, 0 }, { &liveButton, 0 } }, 12);
+    smoothBox.setBounds (bar.removeFromRight (100));   bar.removeFromRight (8);
 }
 
 void Page::syncSourceControls()
@@ -320,7 +245,7 @@ void FrequencyPage::drawHover (juce::Graphics& g, juce::Rectangle<float> a)
 {
     if (! hover.has_value() || ! a.contains (*hover) || band.isDragging()) return;
     const float hz = graph::freqForX (hover->x, a);
-    g.setColour (juce::Colours::white.withAlpha (0.25f));
+    g.setColour (text.withAlpha (0.25f));
     g.drawVerticalLine ((int) hover->x, a.getY(), a.getBottom());
 
     auto lines = hoverLines (a, hz);
@@ -362,8 +287,8 @@ CorrelationPage::CorrelationPage (ViewData& d) : FrequencyPage (d) { addSourceCo
 
 void CorrelationPage::resized()
 {
-    auto r = getLocalBounds().reduced (12, 10);
-    auto bar = r.removeFromTop (28);
+    auto r = getLocalBounds().reduced (0, 10);
+    auto bar = r.removeFromTop (30);
     layoutSourceControls (bar);
     r.removeFromTop (10);
     side = r.removeFromRight (230).toFloat();
@@ -483,11 +408,10 @@ StereoPage::StereoPage (ViewData& d) : FrequencyPage (d)
 
 void StereoPage::resized()
 {
-    auto r = getLocalBounds().reduced (12, 10);
-    auto bar = r.removeFromTop (28);
+    auto r = getLocalBounds().reduced (0, 10);
+    auto bar = r.removeFromTop (30);
     layoutSourceControls (bar);
-    widthButton.setBounds (bar.removeFromLeft (60)); bar.removeFromLeft (4);
-    midSideButton.setBounds (bar.removeFromLeft (86));
+    layoutSegmented (bar, { { &widthButton, 0 }, { &midSideButton, 0 } });
     r.removeFromTop (10);
     side = r.removeFromRight (240).toFloat();
     r.removeFromRight (10);
@@ -519,7 +443,7 @@ void StereoPage::drawScope (juce::Graphics& g, juce::Rectangle<float> r)
 {
     g.setColour (background);
     g.fillRoundedRectangle (r, radius);
-    g.setColour (juce::Colours::white.withAlpha (0.07f));
+    g.setColour (text.withAlpha (0.07f));
     g.drawLine (r.getCentreX(), r.getY() + 6.0f, r.getCentreX(), r.getBottom() - 6.0f);
     g.drawLine (r.getX() + 6.0f, r.getCentreY(), r.getRight() - 6.0f, r.getCentreY());
     g.drawLine (r.getX() + 12.0f, r.getY() + 12.0f, r.getRight() - 12.0f, r.getBottom() - 12.0f);
@@ -645,8 +569,8 @@ DynamicsPage::DynamicsPage (ViewData& d) : FrequencyPage (d) { addSourceControls
 
 void DynamicsPage::resized()
 {
-    auto r = getLocalBounds().reduced (12, 10);
-    auto bar = r.removeFromTop (28);
+    auto r = getLocalBounds().reduced (0, 10);
+    auto bar = r.removeFromTop (30);
     layoutSourceControls (bar);
     averageButton.setVisible (false);   // band dynamics is a long-term measure
     liveButton.setVisible (false);
@@ -700,7 +624,7 @@ void DynamicsPage::paint (juce::Graphics& g)
         timelineSeries (g, a, 0.0, t1, [this] (double t) { return data.proc.historyMix.read (TimelineHistory::slotFor (t), TimelineHistory::Psr); },
                         y, mix, 1.8f, 0.10f);
         const float px = a.getX() + a.getWidth() * (float) (data.hostPos / t1);
-        g.setColour (juce::Colours::white.withAlpha (0.5f));
+        g.setColour (text.withAlpha (0.5f));
         g.drawVerticalLine ((int) px, a.getY(), a.getBottom());
         graph::title (g, a, "PSR OVER TIME  (true peak vs short-term loudness, higher = more punch)");
     }
@@ -782,19 +706,6 @@ ComparePage::ComparePage (ViewData& d) : Page (d)
     corridorButton.onClick = [this] { data.view.compareCorridor = true; data.saveView(); update(); };
 }
 
-void ComparePage::resized()
-{
-    auto r = getLocalBounds().reduced (12, 10);
-    auto bar = r.removeFromTop (28);
-    refButton.setBounds (bar.removeFromLeft (84)); bar.removeFromLeft (4);
-    corridorButton.setBounds (bar.removeFromLeft (80));
-    r.removeFromTop (10);
-    auto area = r.toFloat();
-    bottom = area.removeFromBottom (juce::jmax (120.0f, area.getHeight() * 0.34f));
-    area.removeFromBottom (10.0f);
-    grid = area;
-}
-
 void ComparePage::update()
 {
     refButton.setToggleState (! data.view.compareCorridor, juce::dontSendNotification);
@@ -837,26 +748,194 @@ void ComparePage::update()
     repaint();
 }
 
+void ComparePage::resized()
+{
+    auto r = getLocalBounds().reduced (0, 10);
+    auto bar = r.removeFromTop (30);
+    titleArea = bar.toFloat();
+    auto keys = bar.removeFromRight (keyWidth (refButton.getButtonText()) + keyWidth (corridorButton.getButtonText()) - 1);
+    layoutSegmented (keys, { { &refButton, 0 }, { &corridorButton, 0 } }, 0);
+    r.removeFromTop (10);
+
+    // One dark field: the metric table and the score side by side, the band grid below
+    field = r.toFloat();
+    auto a = field.reduced (18.0f, 12.0f);
+    auto top = a.removeFromTop (juce::jlimit (150.0f, 214.0f, a.getHeight() * 0.46f));
+    table = top.removeFromLeft (top.getWidth() * 0.5f);
+    top.removeFromLeft (28.0f);
+    summary = top;
+    a.removeFromTop (14.0f);
+    grid = a;
+}
+
 void ComparePage::paint (juce::Graphics& g)
 {
-    graph::background (g, grid);
-    graph::background (g, bottom);
+    // Title on the body, like the heading of a printed table
+    g.setFont (font (18.0f, true));
+    g.setColour (ink);
+    g.drawText ("Mix vs " + juce::String (data.view.compareCorridor ? "corridor" : "reference"), titleArea, juce::Justification::centredLeft);
+
+    graph::background (g, field);
+    g.setColour (outline);
+    g.drawVerticalLine ((int) (table.getRight() + 14.0f), table.getY() + 4.0f, table.getBottom() - 4.0f);
+    g.drawHorizontalLine ((int) (grid.getY() - 7.0f), field.getX() + 18.0f, field.getRight() - 18.0f);
+
+    // --- Metric table: whole-track numbers for A and B, before level matching ---
+    {
+        const auto* e = data.active;
+        const float nan = std::numeric_limits<float>::quiet_NaN();
+        const bool hasB = e != nullptr && e->hasLoudness();
+        const float mixTp = data.proc.truePeakMixDb.load();
+        const float lufsA = data.mixLufs > -69.9f ? data.mixLufs : nan;
+        const float tpA = mixTp > -99.0f ? mixTp : nan;
+        std::vector<float> mixPsr;
+        for (int i = 0; i <= data.proc.historyMix.lastWrittenSlot(); ++i)
+            mixPsr.push_back (data.proc.historyMix.read (i, TimelineHistory::Psr));
+
+        struct Metric { const char* name; float a, b; int decimals; const char* unit; const char* diffUnit; float scale; };
+        const Metric metrics[] = {
+            { "Integrated",     lufsA, hasB ? e->integratedLufs : nan, 1, " LUFS", " LU", 6.0f },
+            { "True peak",      tpA, hasB ? e->truePeakDb : nan, 1, " dBTP", " dB", 6.0f },
+            { "Loudness range", std::isnan (lufsA) ? nan : data.proc.meterMix.loudnessRange(), hasB ? e->loudnessRange : nan, 1, " LU", " LU", 6.0f },
+            { "PLR",            (std::isnan (tpA) || std::isnan (lufsA)) ? nan : tpA - lufsA, hasB ? e->truePeakDb - e->integratedLufs : nan, 1, " dB", " dB", 6.0f },
+            { "PSR",            meanOf (mixPsr), (e != nullptr && e->psrHistory != nullptr) ? meanOf (*e->psrHistory) : nan, 1, " dB", " dB", 6.0f },
+            { "Correlation",    data.snap.hasAverageA ? data.snap.averageA.corrTotal : nan, (e != nullptr && e->hasSpectrum()) ? e->profile->corrTotal : nan, 2, "", "", 0.5f },
+        };
+
+        auto a = table;
+        auto caption = a.removeFromBottom (18.0f);
+        const float rowH = juce::jlimit (20.0f, 30.0f, (a.getHeight() - 28.0f) / 6.0f);
+        auto head = a.removeFromTop (28.0f);
+        const float w = a.getWidth();
+        auto col = [&] (juce::Rectangle<float> row, float from, float to) { return row.withX (row.getX() + w * from).withWidth (w * (to - from)); };
+
+        auto columnHead = [&] (juce::Rectangle<float> cell, juce::Colour dot, const juce::String& letter, const juce::String& name)
+        {
+            g.setColour (dot);
+            g.fillEllipse (cell.removeFromLeft (10.0f).withSizeKeepingCentre (9.0f, 9.0f));
+            cell.removeFromLeft (8.0f);
+            g.setFont (font (13.0f, true));
+            g.setColour (text);
+            g.drawText (letter, cell.removeFromLeft (14.0f), juce::Justification::centredLeft);
+            g.setFont (font (12.5f));
+            g.drawText (name, cell, juce::Justification::centredLeft, true);
+        };
+        g.setFont (font (12.5f));
+        g.setColour (textDim);
+        g.drawText ("Metric", col (head, 0.0f, 0.28f), juce::Justification::centredLeft);
+        columnHead (col (head, 0.28f, 0.48f).withTrimmedRight (10.0f), mix, "A", "Mix");
+        columnHead (col (head, 0.48f, 0.70f).withTrimmedRight (12.0f), ref, "B", e != nullptr ? e->name : juce::String ("Reference"));
+        g.setFont (font (12.5f));
+        g.setColour (textDim);
+        g.drawText (juce::String (juce::CharPointer_UTF8 ("B \xe2\x88\x92 A")), col (head, 0.70f, 0.82f), juce::Justification::centredLeft);
+
+        for (auto& m : metrics)
+        {
+            auto row = a.removeFromTop (rowH);
+            g.setColour (outline);
+            g.drawHorizontalLine ((int) row.getY(), row.getX(), row.getRight());
+            g.setFont (font (13.0f));
+            g.setColour (text);
+            g.drawText (m.name, col (row, 0.0f, 0.28f), juce::Justification::centredLeft);
+            g.setFont (mono (13.0f, true));
+            auto value = [&] (float v) { return std::isnan (v) ? juce::String ("--") : (m.decimals == 2 && v > 0.0f ? "+" : "") + juce::String (v, m.decimals) + m.unit; };
+            g.drawText (value (m.a), col (row, 0.28f, 0.48f), juce::Justification::centredLeft);
+            g.drawText (value (m.b), col (row, 0.48f, 0.70f), juce::Justification::centredLeft);
+
+            const float diff = m.b - m.a;
+            if (std::isnan (diff))
+            {
+                g.setColour (textFaint);
+                g.drawText ("--", col (row, 0.70f, 0.82f), juce::Justification::centredLeft);
+                continue;
+            }
+            g.drawText ((diff >= 0.0f ? "+" : "") + juce::String (diff, m.decimals) + m.diffUnit, col (row, 0.70f, 0.82f), juce::Justification::centredLeft);
+
+            // zero-centred difference bar: coral when B is higher, sage when lower
+            auto barArea = col (row, 0.84f, 1.0f).reduced (0.0f, rowH * 0.32f);
+            const float zero = barArea.getCentreX();
+            g.setColour (outline);
+            g.drawHorizontalLine ((int) barArea.getCentreY(), barArea.getX(), barArea.getRight());
+            const float len = juce::jlimit (-1.0f, 1.0f, diff / m.scale) * barArea.getWidth() * 0.5f;
+            g.setColour (diff >= 0.0f ? ref : mix);
+            g.fillRect (juce::Rectangle<float>::leftTopRightBottom (juce::jmin (zero, zero + len), barArea.getY(),
+                                                                    juce::jmax (zero, zero + len) + 1.0f, barArea.getBottom()));
+        }
+        g.setColour (outline);
+        g.drawHorizontalLine ((int) a.getY(), a.getX(), a.getRight());
+        // the zero rule across all rows
+        g.setColour (textFaint);
+        const float zeroX = table.getX() + w * 0.92f;
+        g.drawVerticalLine ((int) zeroX, head.getBottom() + 3.0f, head.getBottom() + rowH * 6.0f - 3.0f);
+
+        drawSpeaker (g, caption.removeFromLeft (16.0f).withSizeKeepingCentre (14.0f, 12.0f), textFaint);
+        caption.removeFromLeft (6.0f);
+        g.setFont (font (11.5f));
+        g.setColour (textFaint);
+        g.drawText ("Before level matching. Mix: since the last reset.", caption, juce::Justification::centredLeft, true);
+    }
+
     if (! result.valid)
     {
-        graph::message (g, grid, message);
+        graph::message (g, summary, message);
+        graph::message (g, grid, "The band comparison appears here.");
         return;
     }
 
-    // --- Grid: one column per band, rows for tone, width, dynamics and phase ---
-    auto a = grid.reduced (12.0f, 10.0f);
-    auto header = a.removeFromTop (44.0f);
-    const float labelW = 92.0f;
+    // --- Score + suggestions ---
+    {
+        auto bt = summary;
+        auto scoreArea = bt.removeFromLeft (juce::jmin (118.0f, bt.getWidth() * 0.28f));
+        const float sc = result.score;
+        const float d = juce::jmin (112.0f, scoreArea.getWidth() - 6.0f, scoreArea.getHeight() - 10.0f);
+        auto circle = scoreArea.withSizeKeepingCentre (d, d);
+        g.setColour (panelHi);
+        g.drawEllipse (circle.reduced (4.0f), 7.0f);
+        juce::Path arc;
+        arc.addCentredArc (circle.getCentreX(), circle.getCentreY(), circle.getWidth() * 0.5f - 4.0f, circle.getHeight() * 0.5f - 4.0f,
+                           0.0f, 0.0f, juce::MathConstants<float>::twoPi * sc / 100.0f, true);
+        g.setColour (accent);
+        g.strokePath (arc, juce::PathStrokeType (7.0f, juce::PathStrokeType::curved, juce::PathStrokeType::butt));
+        g.setFont (mono (28.0f, true));
+        g.setColour (text);
+        g.drawText (juce::String (juce::roundToInt (sc)), circle.translated (0.0f, -6.0f), juce::Justification::centred);
+        g.setFont (spaced (9.5f));
+        g.setColour (textDim);
+        g.drawText ("MATCH", circle.translated (0.0f, 19.0f), juce::Justification::centred);
+
+        bt.removeFromLeft (16.0f);
+        g.setFont (spaced (10.5f));
+        g.setColour (textDim);
+        g.drawText ("TO GET CLOSER TO " + targetName.toUpperCase(), bt.removeFromTop (22.0f), juce::Justification::centredLeft, true);
+        if (suggestions.empty())
+        {
+            g.setFont (font (13.0f));
+            g.setColour (good);
+            g.drawText ("Your mix is close to the target in every band.", bt.removeFromTop (24.0f), juce::Justification::centredLeft, true);
+        }
+        const float lineH = juce::jlimit (14.0f, 22.0f, bt.getHeight() / (float) juce::jmax<size_t> (1, suggestions.size()));
+        for (auto& sug : suggestions)
+        {
+            if (bt.getHeight() < lineH - 0.5f) break;
+            auto line = bt.removeFromTop (lineH);
+            g.setColour (sug.severity > 4.0f ? ref : sug.severity > 2.0f ? warn : textDim);
+            g.fillEllipse (line.getX(), line.getCentreY() - 3.0f, 6.0f, 6.0f);
+            g.setFont (font (12.0f));
+            g.setColour (text);
+            g.drawText (juce::String (sug.text), line.withTrimmedLeft (14.0f), juce::Justification::centredLeft, true);
+        }
+    }
+
+    // --- Band grid: one column per band, rows for tone, width, dynamics and phase ---
+    auto a = grid;
+    auto header = a.removeFromTop (36.0f);
+    const float labelW = 112.0f;
     header.removeFromLeft (labelW);
     const float colW = header.getWidth() / (float) kNumCompareBands;
 
     auto severityColour = [] (float amount, float ok, float bigger)
     {
-        return amount < ok ? good : amount < bigger ? warn : bad;
+        return amount < ok ? good : amount < bigger ? warn : ref;
     };
 
     for (int b = 0; b < kNumCompareBands; ++b)
@@ -864,38 +943,39 @@ void ComparePage::paint (juce::Graphics& g)
         auto col = header.withX (header.getX() + colW * (float) b).withWidth (colW);
         g.setFont (font (12.5f, true));
         g.setColour (text);
-        g.drawText (kCompareBands[b].name, col.removeFromTop (20.0f), juce::Justification::centred);
-        g.setFont (font (10.5f));
-        g.setColour (textFaint.brighter (0.3f));
+        g.drawText (kCompareBands[b].name, col.removeFromTop (18.0f), juce::Justification::centred);
+        g.setFont (mono (10.0f));
+        g.setColour (textFaint.brighter (0.2f));
         auto compact = [] (float hz) { return hz >= 1000.0f ? juce::String (hz / 1000.0f, hz < 10000.0f && std::fmod (hz, 1000.0f) > 1.0f ? 1 : 0) + "k" : juce::String ((int) hz); };
         g.drawText (compact (kCompareBands[b].lo) + "-" + compact (kCompareBands[b].hi) + " Hz", col, juce::Justification::centredTop);
     }
 
     struct Row { const char* name; const char* hint; float range; };
     const Row rows[] = { { "TONE", "dB your mix needs", 6.0f }, { "WIDTH", "width your mix needs", 0.3f }, { "DYNAMICS", "your mix vs ref", 4.0f } };
-    const float rowH = (a.getHeight() - 34.0f) / 3.0f;
+    const float phaseH = 30.0f;
+    const float rowH = (a.getHeight() - phaseH) / 3.0f;
 
     for (int row = 0; row < 3; ++row)
     {
         auto r = a.removeFromTop (rowH);
-        g.setColour (outline.withAlpha (0.5f));
+        g.setColour (outline);
         g.drawHorizontalLine ((int) r.getY(), r.getX(), r.getRight());
         auto label = r.removeFromLeft (labelW);
-        g.setFont (font (11.5f, true));
+        g.setFont (spaced (10.5f));
         g.setColour (textDim);
         g.drawText (rows[row].name, label.withTrimmedBottom (label.getHeight() * 0.5f), juce::Justification::bottomLeft);
-        g.setFont (font (10.0f));
-        g.setColour (textFaint.brighter (0.3f));
-        g.drawText (rows[row].hint, label.withTrimmedTop (label.getHeight() * 0.5f), juce::Justification::topLeft);
+        g.setFont (font (10.5f));
+        g.setColour (textFaint.brighter (0.2f));
+        g.drawText (rows[row].hint, label.withTrimmedTop (label.getHeight() * 0.5f + 2.0f), juce::Justification::topLeft);
 
         for (int b = 0; b < kNumCompareBands; ++b)
         {
             const auto& br = result.bands[(size_t) b];
-            auto cell = r.withX (r.getX() + colW * (float) b).withWidth (colW).reduced (colW * 0.28f, 8.0f);
+            auto cell = r.withX (r.getX() + colW * (float) b).withWidth (colW).reduced (colW * 0.3f, 6.0f);
             float v = 0.0f, amount = 0.0f;
             juce::String txt;
             juce::Colour c;
-            if (row == 0) { v = br.toneDb; amount = std::abs (v); c = severityColour (amount, 1.0f, 3.0f); txt = (v > 0 ? "+" : "") + juce::String (v, 1); }
+            if (row == 0) { v = br.toneDb; amount = std::abs (v); c = severityColour (amount, 1.0f, 3.0f); txt = amount < 0.05f ? juce::String ("0.0") : (v > 0 ? "+" : "") + juce::String (v, 1); }
             if (row == 1) { v = br.widthDiff; amount = std::abs (v); c = severityColour (amount, 0.08f, 0.2f); txt = (v > 0 ? "+" : "") + juce::String (juce::roundToInt (v * 100.0f)) + "%"; }
             if (row == 2)
             {
@@ -906,16 +986,16 @@ void ComparePage::paint (juce::Graphics& g)
 
             // centre line + bar (tone: up = add; width: up = mix wider; dynamics: up = mix more compressed)
             const float mid = cell.getCentreY();
-            g.setColour (juce::Colours::white.withAlpha (0.12f));
+            g.setColour (text.withAlpha (0.12f));
             g.drawHorizontalLine ((int) mid, cell.getX() - colW * 0.2f, cell.getRight() + colW * 0.2f);
             const float h = juce::jlimit (-1.0f, 1.0f, v / rows[row].range) * (cell.getHeight() * 0.5f - 8.0f);
             auto bar = juce::Rectangle<float>::leftTopRightBottom (cell.getX(), juce::jmin (mid, mid - h), cell.getRight(), juce::jmax (mid, mid - h));
-            g.setColour (c.withAlpha (0.85f));
-            g.fillRoundedRectangle (bar.withHeight (juce::jmax (2.0f, bar.getHeight())), 3.0f);
-            g.setFont (mono (12.0f, true));
+            g.setColour (c);
+            g.fillRect (bar.withHeight (juce::jmax (2.0f, bar.getHeight())));
+            g.setFont (mono (11.5f, true));
             g.setColour (text);
-            const auto textArea = h >= 0 ? juce::Rectangle<float> (cell.getX() - 20.0f, mid - h - 18.0f, cell.getWidth() + 40.0f, 16.0f)
-                                         : juce::Rectangle<float> (cell.getX() - 20.0f, mid - h + 2.0f, cell.getWidth() + 40.0f, 16.0f);
+            const auto textArea = h >= 0 ? juce::Rectangle<float> (cell.getX() - 20.0f, mid - h - 16.0f, cell.getWidth() + 40.0f, 14.0f)
+                                         : juce::Rectangle<float> (cell.getX() - 20.0f, mid - h + 2.0f, cell.getWidth() + 40.0f, 14.0f);
             g.drawText (txt, textArea, juce::Justification::centred);
         }
     }
@@ -923,10 +1003,10 @@ void ComparePage::paint (juce::Graphics& g)
     // Phase row
     {
         auto r = a;
-        g.setColour (outline.withAlpha (0.5f));
+        g.setColour (outline);
         g.drawHorizontalLine ((int) r.getY(), r.getX(), r.getRight());
         auto label = r.removeFromLeft (labelW);
-        g.setFont (font (11.5f, true));
+        g.setFont (spaced (10.5f));
         g.setColour (textDim);
         g.drawText ("PHASE", label, juce::Justification::centredLeft);
         for (int b = 0; b < kNumCompareBands; ++b)
@@ -941,52 +1021,6 @@ void ComparePage::paint (juce::Graphics& g)
             g.drawText (juce::String (corr, 2), cell.translated (8.0f, 0.0f), juce::Justification::centred);
         }
     }
-
-    // --- Bottom: score + suggestions ---
-    auto bt = bottom.reduced (14.0f, 10.0f);
-    auto scoreArea = bt.removeFromLeft (170.0f);
-    {
-        const float sc = result.score;
-        auto circle = scoreArea.withSizeKeepingCentre (juce::jmin (110.0f, scoreArea.getHeight() - 10.0f), juce::jmin (110.0f, scoreArea.getHeight() - 10.0f));
-        g.setColour (panelHi);
-        g.drawEllipse (circle.reduced (4.0f), 8.0f);
-        juce::Path arc;
-        arc.addCentredArc (circle.getCentreX(), circle.getCentreY(), circle.getWidth() * 0.5f - 4.0f, circle.getHeight() * 0.5f - 4.0f,
-                           0.0f, 0.0f, juce::MathConstants<float>::twoPi * sc / 100.0f, true);
-        g.setColour (accent);
-        g.strokePath (arc, juce::PathStrokeType (8.0f, juce::PathStrokeType::curved, juce::PathStrokeType::butt));
-        g.setFont (mono (30.0f, true));
-        g.setColour (text);
-        g.drawText (juce::String (juce::roundToInt (sc)), circle.translated (0.0f, -6.0f), juce::Justification::centred);
-        g.setFont (font (10.5f, true));
-        g.setColour (textDim);
-        g.drawText ("MATCH", circle.translated (0.0f, 20.0f), juce::Justification::centred);
-    }
-    bt.removeFromLeft (16.0f);
-    bt.removeFromBottom (16.0f);   // footnote
-    g.setFont (font (11.5f, true));
-    g.setColour (textDim);
-    g.drawText ("TO GET CLOSER TO " + targetName.toUpperCase(), bt.removeFromTop (20.0f), juce::Justification::centredLeft, true);
-    if (suggestions.empty())
-    {
-        g.setFont (font (13.0f));
-        g.setColour (good);
-        g.drawText ("Your mix is close to the target in every band.", bt.removeFromTop (24.0f), juce::Justification::centredLeft);
-    }
-    const float lineH = juce::jmin (20.0f, bt.getHeight() / (float) juce::jmax<size_t> (1, suggestions.size()));
-    for (auto& sug : suggestions)
-    {
-        auto line = bt.removeFromTop (lineH);
-        g.setColour (sug.severity > 4.0f ? bad : sug.severity > 2.0f ? warn : textDim);
-        g.fillEllipse (line.getX(), line.getCentreY() - 3.0f, 6.0f, 6.0f);
-        g.setFont (font (12.5f));
-        g.setColour (text);
-        g.drawText (juce::String (sug.text), line.withTrimmedLeft (14.0f), juce::Justification::centredLeft, true);
-    }
-    g.setFont (font (10.5f));
-    g.setColour (textFaint.brighter (0.3f));
-    g.drawText ("Level matched by integrated loudness. Uses the long-term average of your mix since the last reset.",
-                bottom.reduced (14.0f, 6.0f).removeFromBottom (14.0f).withTrimmedLeft (186.0f), juce::Justification::centredLeft, true);
 }
 
 // ===========================================================================
@@ -1002,9 +1036,9 @@ LoudnessPage::LoudnessPage (ViewData& d) : Page (d)
 
 void LoudnessPage::resized()
 {
-    auto r = getLocalBounds().reduced (12, 10);
-    auto bar = r.removeFromTop (28);
-    clearButton.setBounds (bar.removeFromRight (110));
+    auto r = getLocalBounds().reduced (0, 10);
+    auto bar = r.removeFromTop (30);
+    clearButton.setBounds (bar.removeFromRight (keyWidth (clearButton.getButtonText())));
     r.removeFromTop (10);
     auto top = r.removeFromTop ((int) (r.getHeight() * 0.48f));
     timeline = top.toFloat();
@@ -1032,8 +1066,16 @@ void LoudnessPage::paint (juce::Graphics& g)
         graph::timeGrid (g, a, 0.0, t1);
         const auto y = graph::linearY (a.withTrimmedTop (24.0f).withTrimmedBottom (18.0f), -36.0f, 0.0f);
         graph::valueLines (g, a, y, { { 0.0f, "0" }, { -6.0f, "-6" }, { -12.0f, "-12" }, { -18.0f, "-18" }, { -24.0f, "-24" }, { -30.0f, "-30" } });
-        g.setColour (good.withAlpha (0.6f));
-        g.drawHorizontalLine ((int) y (target), a.getX(), a.getRight());
+        {
+            juce::Path targetLine;
+            targetLine.startNewSubPath (a.getX(), y (target));
+            targetLine.lineTo (a.getRight(), y (target));
+            juce::Path dots;
+            const float pattern[] = { 2.0f, 4.0f };
+            juce::PathStrokeType (1.6f).createDashedStroke (dots, targetLine, pattern, 2);
+            g.setColour (ochre);
+            g.fillPath (dots);
+        }
         g.setFont (font (10.5f, true));
         g.drawText ("target " + juce::String (target, 1), juce::Rectangle<float> (a.getX() + 8.0f, y (target) - 15.0f, 120.0f, 14.0f), juce::Justification::centredLeft);
 
@@ -1053,7 +1095,7 @@ void LoudnessPage::paint (juce::Graphics& g)
         timelineSeries (g, a, 0.0, t1, [this] (double t) { return data.proc.historyMix.read (TimelineHistory::slotFor (t), TimelineHistory::ShortTerm); },
                         y, mix, 1.8f, 0.10f);
         const float px = a.getX() + a.getWidth() * (float) (data.hostPos / t1);
-        g.setColour (juce::Colours::white.withAlpha (0.5f));
+        g.setColour (text.withAlpha (0.5f));
         g.drawVerticalLine ((int) px, a.getY(), a.getBottom());
         graph::title (g, a, "SHORT-TERM LOUDNESS OVER TIME  (thin: momentary)");
     }
@@ -1194,15 +1236,14 @@ PlaybackPage::PlaybackPage (ViewData& d) : Page (d)
 
 void PlaybackPage::resized()
 {
-    auto r = getLocalBounds().reduced (12, 10);
-    auto bar = r.removeFromTop (28);
-    syncButton.setBounds (bar.removeFromLeft (54)); bar.removeFromLeft (4);
-    loopButton.setBounds (bar.removeFromLeft (54)); bar.removeFromLeft (14);
-    for (auto* b : cueButtons) { b->setBounds (bar.removeFromLeft (30)); bar.removeFromLeft (4); }
-    bar.removeFromLeft (10);
-    loopFromCuesButton.setBounds (bar.removeFromLeft (76)); bar.removeFromLeft (4);
-    clearLoopButton.setBounds (bar.removeFromLeft (82));
-    mixButton.setBounds (bar.removeFromRight (96));
+    auto r = getLocalBounds().reduced (0, 10);
+    auto bar = r.removeFromTop (30);
+    layoutSegmented (bar, { { &syncButton, 0 }, { &loopButton, 0 } }, 18);
+    for (auto* b : cueButtons) { b->setBounds (bar.removeFromLeft (30)); bar.removeFromLeft (6); }
+    bar.removeFromLeft (12);
+    layoutSegmented (bar, { { &loopFromCuesButton, 0 } }, 8);
+    layoutSegmented (bar, { { &clearLoopButton, 0 } }, 0);
+    mixButton.setBounds (bar.removeFromRight (keyWidth (mixButton.getButtonText())));
     r.removeFromTop (10);
     lane = r.removeFromBottom (70).toFloat();
     r.removeFromBottom (8);
@@ -1365,9 +1406,9 @@ void PlaybackPage::paint (juce::Graphics& g)
     {
         auto lr = juce::Rectangle<float>::leftTopRightBottom (timeToX (e->loopStart), wave.getY(), timeToX (e->loopEnd), wave.getBottom())
                       .getIntersection (wave);
-        g.setColour (juce::Colours::white.withAlpha (loopMode ? 0.10f : 0.05f));
+        g.setColour (text.withAlpha (loopMode ? 0.10f : 0.05f));
         g.fillRect (lr);
-        g.setColour (juce::Colours::white.withAlpha (loopMode ? 0.8f : 0.35f));
+        g.setColour (text.withAlpha (loopMode ? 0.8f : 0.35f));
         g.fillRect (timeToX (e->loopStart) - 1.0f, wave.getY(), 2.0f, wave.getHeight());
         g.fillRect (timeToX (e->loopEnd) - 1.0f, wave.getY(), 2.0f, wave.getHeight());
         g.setFont (font (10.5f, true));
@@ -1452,7 +1493,7 @@ void PlaybackPage::paint (juce::Graphics& g)
         g.fillRect (x - 1.0f, wave.getY(), 2.0f, wave.getHeight());
         auto tag = juce::Rectangle<float> (x - 1.0f, wave.getY(), 16.0f, 16.0f);
         g.fillRoundedRectangle (tag, 3.0f);
-        g.setColour (juce::Colours::black);
+        g.setColour (ink);
         g.setFont (font (11.0f, true));
         g.drawText (juce::String (i + 1), tag, juce::Justification::centred);
     }

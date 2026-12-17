@@ -88,19 +88,23 @@ void AnalyserPanel::applyViewSettings()
 
 void AnalyserPanel::resized()
 {
-    auto r = getLocalBounds().reduced (12, 10);
-    auto bar = r.removeFromTop (28);
+    auto r = getLocalBounds().reduced (0, 10);
+    auto bar = r.removeFromTop (30);
 
-    auto place = [&] (juce::Component& c, int w) { c.setBounds (bar.removeFromLeft (w)); bar.removeFromLeft (4); };
-    place (overlayButton, 66); place (splitButton, 50); bar.removeFromLeft (10);
-    place (averageButton, 68); place (liveButton, 46); bar.removeFromLeft (10);
-    place (corridorButton, 72); place (levelButton, 88); bar.removeFromLeft (10);
-    place (snapshotButton, 72); place (clearSnapshotsButton, 46);
+    // Grouped keys on the left, view options on the right; tighter keys in a narrow window
+    const int pad = bar.getWidth() > 1000 ? 30 : bar.getWidth() > 860 ? 22 : 14;
+    const int boxW = bar.getWidth() > 900 ? 100 : 86;
+    speedBox.setVisible (data.view.live);   // only the live curves have a speed
+    auto placeRight = [&] (juce::Component& box) { box.setBounds (bar.removeFromRight (boxW)); bar.removeFromRight (8); };
+    if (data.view.live) placeRight (speedBox);
+    placeRight (smoothBox);
+    placeRight (tiltBox);
 
-    auto placeRight = [&] (juce::Component& box, int w) { box.setBounds (bar.removeFromRight (w)); bar.removeFromRight (6); };
-    placeRight (speedBox, 86);
-    placeRight (smoothBox, 84);
-    placeRight (tiltBox, 92);
+    layoutSegmented (bar, { { &overlayButton, 0 }, { &splitButton, 0 } }, 12, pad);
+    layoutSegmented (bar, { { &averageButton, 0 }, { &liveButton, 0 } }, 12, pad);
+    layoutSegmented (bar, { { &corridorButton, 0 } }, 8, pad);
+    layoutSegmented (bar, { { &levelButton, 0 } }, 12, pad);
+    layoutSegmented (bar, { { &snapshotButton, 0 }, { &clearSnapshotsButton, 0 } }, 0, pad);
 
     r.removeFromTop (10);
     auto area = r.toFloat();
@@ -276,9 +280,9 @@ void AnalyserPanel::drawGraph (juce::Graphics& g, juce::Rectangle<float> a, bool
             bandPath.lineTo (graph::xForFreq (SpectrumCore::gridFrequency (i), a),
                              yForDb (corridorMean[(size_t) i] - juce::jmax (1.0f, corridorSpread[(size_t) i]), a));
         bandPath.closeSubPath();
-        g.setColour (juce::Colours::white.withAlpha (0.07f));
+        g.setColour (text.withAlpha (0.07f));
         g.fillPath (bandPath);
-        graph::dashed (g, graph::curvePath (corridorMean, a, y), juce::Colours::white.withAlpha (0.45f));
+        graph::dashed (g, graph::curvePath (corridorMean, a, y), text.withAlpha (0.45f));
     }
 
     if (showRefs)
@@ -297,7 +301,7 @@ void AnalyserPanel::drawGraph (juce::Graphics& g, juce::Rectangle<float> a, bool
 
     if (showMix)
         for (size_t i = 0; i < snapshotCurves.size(); ++i)
-            graph::dashed (g, graph::curvePath (snapshotCurves[i].first, a, y), mix.interpolatedWith (juce::Colours::white, 0.3f + 0.2f * (float) i), 1.6f);
+            graph::dashed (g, graph::curvePath (snapshotCurves[i].first, a, y), mix.interpolatedWith (text, 0.3f + 0.2f * (float) i), 1.6f);
 
     if (showMix && mixCurve.has_value())
         graph::curve (g, mixCurve->db, a, y, mix, overlay ? 2.0f : 1.6f, overlay ? 0.10f : 0.32f);
@@ -324,11 +328,11 @@ void AnalyserPanel::drawLegend (juce::Graphics& g, juce::Rectangle<float> a, boo
     if (showMix && mixCurve.has_value()) items.push_back ({ mix, "Mix", false });
     if (showMix)
         for (size_t i = 0; i < snapshotCurves.size(); ++i)
-            items.push_back ({ mix.interpolatedWith (juce::Colours::white, 0.3f + 0.2f * (float) i), snapshotCurves[i].second, true });
+            items.push_back ({ mix.interpolatedWith (text, 0.3f + 0.2f * (float) i), snapshotCurves[i].second, true });
     if (showRefs)
     {
         for (auto& c : refCurves) items.push_back ({ c.colour, c.name, false });
-        if (hasCorridor) items.push_back ({ juce::Colours::white.withAlpha (0.6f), "Corridor (" + juce::String (corridorCount) + ")", true });
+        if (hasCorridor) items.push_back ({ text.withAlpha (0.6f), "Corridor (" + juce::String (corridorCount) + ")", true });
     }
     if (items.empty()) return;
 
@@ -352,7 +356,7 @@ void AnalyserPanel::drawHover (juce::Graphics& g, juce::Rectangle<float> a, bool
 
     const float x = hover->x;
     const float hz = graph::freqForX (x, a);
-    g.setColour (juce::Colours::white.withAlpha (0.25f));
+    g.setColour (text.withAlpha (0.25f));
     g.drawVerticalLine ((int) x, a.getY(), a.getBottom());
 
     juce::StringArray lines;

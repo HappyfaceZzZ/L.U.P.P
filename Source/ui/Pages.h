@@ -24,7 +24,6 @@ public:
     static const char* name (int page);
 private:
     juce::Rectangle<float> tabBounds (int i) const;
-    void drawIcon (juce::Graphics&, int page, juce::Rectangle<float>, juce::Colour);
     ViewData& data;
     int hoverTab = -1;
 };
@@ -123,7 +122,7 @@ public:
     void update() override;
 private:
     juce::TextButton refButton { "Reference" }, corridorButton { "Corridor" };
-    juce::Rectangle<float> grid, bottom;
+    juce::Rectangle<float> titleArea, field, table, summary, grid;
     Comparison result;
     std::vector<Suggestion> suggestions;
     juce::String targetName, message;

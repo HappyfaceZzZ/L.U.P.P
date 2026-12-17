@@ -203,9 +203,18 @@ void HelpOverlay::paint (juce::Graphics& g)
     g.fillAll (background.withAlpha (0.985f));
     auto r = getLocalBounds().reduced (60, 50).toFloat();
 
-    g.setFont (font (22.0f, true));
+    auto titleRow = r.removeFromTop (34.0f);
+    drawLeafMark (g, titleRow.removeFromLeft (30.0f).withSizeKeepingCentre (30.0f, 30.0f));
+    titleRow.removeFromLeft (12.0f);
+    const auto titleFont = font (22.0f, true);
+    g.setFont (titleFont);
     g.setColour (text);
-    g.drawText ("L.U.P.P  quick guide", r.removeFromTop (34.0f), juce::Justification::centredLeft);
+    g.drawText ("L.U.P.P.  quick guide", titleRow, juce::Justification::centredLeft);
+    g.setFont (spaced (10.5f, false));
+    g.setColour (textDim);
+    g.drawText (juce::String (juce::CharPointer_UTF8 ("LEVEL, UNITY & PRECISION   \xc2\xb7   LITTLE RED CABIN")),
+                titleRow.withTrimmedLeft (textWidth (titleFont, "L.U.P.P.  quick guide") + 24.0f), juce::Justification::centredLeft, true);
+    r.removeFromTop (4.0f);
     g.setFont (font (12.5f));
     g.setColour (textDim);
     g.drawText ("Click anywhere to close.  The plugin window needs keyboard focus for the shortcuts "
