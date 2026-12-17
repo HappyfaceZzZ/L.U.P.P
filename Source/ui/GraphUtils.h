@@ -102,7 +102,7 @@ inline void freqGrid (juce::Graphics& g, juce::Rectangle<float> a, bool labels =
 
 // Horizontal reference lines with labels at the right edge
 inline void valueLines (juce::Graphics& g, juce::Rectangle<float> a, const YMap& y,
-                        std::initializer_list<std::pair<float, const char*>> lines, float emphasise = std::numeric_limits<float>::quiet_NaN())
+                        const std::vector<std::pair<float, juce::String>>& lines, float emphasise = std::numeric_limits<float>::quiet_NaN())
 {
     g.setFont (theme::mono (10.0f));
     for (auto& [v, label] : lines)
@@ -114,6 +114,14 @@ inline void valueLines (juce::Graphics& g, juce::Rectangle<float> a, const YMap&
         g.setColour (theme::textFaint.brighter (0.3f));
         g.drawText (label, juce::Rectangle<float> (a.getRight() - 40.0f, yy - 7.0f, 36.0f, 14.0f), juce::Justification::centredRight);
     }
+}
+
+inline void valueLines (juce::Graphics& g, juce::Rectangle<float> a, const YMap& y,
+                        std::initializer_list<std::pair<float, const char*>> lines, float emphasise = std::numeric_limits<float>::quiet_NaN())
+{
+    std::vector<std::pair<float, juce::String>> v;
+    for (auto& [value, label] : lines) v.push_back ({ value, juce::String (label) });
+    valueLines (g, a, y, v, emphasise);
 }
 
 inline juce::Path curvePath (const Grid& values, juce::Rectangle<float> a, const YMap& y)

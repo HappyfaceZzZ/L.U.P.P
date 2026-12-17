@@ -19,6 +19,8 @@ struct ViewSettings
     int page = Compare;
     bool compareCorridor = false;  // compare page: target is the corridor instead of the active reference
     bool split = false;        // spectrum: false = overlay
+    bool difference = false;   // spectrum: one B-A curve instead of the spectra (wins over split)
+    int dbRange = 0;           // spectrum: 0 = 60 dB (difference +-12), 1 = 36 dB (+-8), 2 = 24 dB (+-5)
     bool live = false;         // false = long-term average
     float tilt = 4.5f;         // dB/octave around 1 kHz
     int smoothing = 1;         // 0 = 1/12 oct, 1 = 1/6 oct, 2 = 1/3 oct
@@ -31,6 +33,8 @@ struct ViewSettings
     static ViewSettings load (const juce::ValueTree& state);
     void save (juce::ValueTree& state) const;
     float liveSeconds() const      { return speed == 0 ? 0.08f : speed == 1 ? 0.3f : 1.2f; }
+    float rangeDb() const          { return dbRange == 0 ? 60.0f : dbRange == 1 ? 36.0f : 24.0f; }
+    float differenceRangeDb() const{ return dbRange == 0 ? 12.0f : dbRange == 1 ? 8.0f : 5.0f; }
     float smoothingOctaves() const { return smoothing == 0 ? 1.0f / 12.0f : smoothing == 1 ? 1.0f / 6.0f : 1.0f / 3.0f; }
 };
 

@@ -14,6 +14,8 @@ ViewSettings ViewSettings::load (const juce::ValueTree& s)
     v.page       = juce::jlimit (0, (int) kNumPages - 1, (int) s.getProperty ("viewPage", v.page));
     v.compareCorridor = s.getProperty ("viewCompareCorridor", v.compareCorridor);
     v.split      = s.getProperty ("viewSplit", v.split);
+    v.difference = s.getProperty ("viewDifference", v.difference);
+    v.dbRange    = juce::jlimit (0, 2, (int) s.getProperty ("viewDbRange", v.dbRange));
     v.live       = s.getProperty ("viewLive", v.live);
     v.tilt       = (float) (double) s.getProperty ("viewTilt", (double) v.tilt);
     v.smoothing  = juce::jlimit (0, 2, (int) s.getProperty ("viewSmoothing", v.smoothing));
@@ -30,6 +32,8 @@ void ViewSettings::save (juce::ValueTree& s) const
     s.setProperty ("viewPage", page, nullptr);
     s.setProperty ("viewCompareCorridor", compareCorridor, nullptr);
     s.setProperty ("viewSplit", split, nullptr);
+    s.setProperty ("viewDifference", difference, nullptr);
+    s.setProperty ("viewDbRange", dbRange, nullptr);
     s.setProperty ("viewLive", live, nullptr);
     s.setProperty ("viewTilt", (double) tilt, nullptr);
     s.setProperty ("viewSmoothing", smoothing, nullptr);

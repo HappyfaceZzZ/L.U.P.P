@@ -122,14 +122,14 @@ int main (int argc, char** argv)
     }
 
     auto shoot = [&] (const juce::String& name, int page, std::function<void (ViewSettings&)> tweak = {},
-                      std::function<void (juce::AudioProcessorEditor&)> onEditor = {})
+                      std::function<void (juce::AudioProcessorEditor&)> onEditor = {}, int width = 1440, int height = 940)
     {
         auto v = ViewSettings::load (proc.params.state);
         v.page = page;
         if (tweak) tweak (v);
         v.save (proc.params.state);
-        proc.params.state.setProperty ("editorW", 1440, nullptr);
-        proc.params.state.setProperty ("editorH", 940, nullptr);
+        proc.params.state.setProperty ("editorW", width, nullptr);
+        proc.params.state.setProperty ("editorH", height, nullptr);
         std::unique_ptr<juce::AudioProcessorEditor> editor (proc.createEditor());
         if (onEditor) onEditor (*editor);
         save (editor->createComponentSnapshot (editor->getLocalBounds(), true, 2.0f), outDir.getChildFile (name + ".png"));
@@ -170,5 +170,10 @@ int main (int argc, char** argv)
             }
         }
     });
+
+    // Spectrum as one B-A curve, the zoomed 36 dB range, and the smallest window size
+    shoot ("12_spectrum_difference", ViewSettings::Spectrum, [] (ViewSettings& v) { v.difference = true; v.corridor = false; v.dbRange = 0; });
+    shoot ("13_spectrum_zoom", ViewSettings::Spectrum, [] (ViewSettings& v) { v.difference = false; v.dbRange = 1; });
+    shoot ("14_narrow_difference", ViewSettings::Spectrum, [] (ViewSettings& v) { v.difference = true; v.dbRange = 0; }, {}, 1000, 760);
     return 0;
 }
