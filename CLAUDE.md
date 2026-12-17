@@ -9,7 +9,7 @@ reference / A-B plugin for mixing and mastering, inspired by ADPTR Metric AB but
 It goes last on the master bus. The user drags in reference tracks and switches between the mix (A) and a
 reference (B) with matched loudness, plus analysis pages.
 
-- Owner: Rasmus (Popdog Studios). **Talk to him in Swedish.** The README is in Swedish.
+- Owner: Rasmus. The plugin company is **Little Red Cabin** (`COMPANY_NAME`, shown under the logo). **Talk to him in Swedish.** The README is in Swedish.
 - Code, comments, UI text and error messages are in **English** (see "Gotchas").
 - Main target: Windows + REAPER. VST3 and Standalone.
 - Repo: github.com/HappyfaceZzZ/L.U.P.P, branch `main`.
@@ -103,16 +103,21 @@ refMode (Sync/Loop), streamPreview. Page order: Compare=0, Playback, Spectrum, C
 Threading rules: no locks or allocation on the audio thread. GUI <-> audio goes through atomics and lock-free FIFOs.
 Reference swaps use a spinlock with a try-lock on the audio side. Non-realtime (offline render) = dry passthrough.
 
-## The look ("hi-fi", Scandinavian, Teenage Engineering-ish)
+## The look (Little Red Cabin: warm ivory, chocolate screens)
 
 All in `Source/ui/Theme.h`. Keep it consistent:
-- **Body** (light aluminium): `body #DAD8D2`, `bodyHi`, `bodyLo`, `bodyLine`, text `ink #1E1E1C` / `inkDim`.
-- **Screens** (graphs, meters, lists, popups): `background #141513`, `panel`, `panelHi`, `outline`,
-  `text #EDEAE3`, `textDim`, `textFaint`.
-- **A = mint `#9FE3C8`**, **B = signal orange `#FF5A1F`** (`ref`, also `accent`, the only accent colour).
-  `good`/`warn`/`bad` for status. Extra reference curves: lavender, sky, sand.
-- Flat: **no gradients, no glow**, hairlines, `theme::radius` = 4 px.
-- Buttons are keys (`drawKey`): light when off, ink with light text when on. A/B are two keys with LEDs.
+- **Body** (warm ivory): `body #F7EFDF`, `bodyHi`, `bodyLo`, `bodyLine`, `bodyTint` (selected row),
+  text `ink #38231C` (espresso) / `inkDim`.
+- **Screens** (graphs, meters, popups): `background #2E1F19`, `panel`, `panelHi`, `outline`,
+  `text #F7EFDF`, `textDim`, `textFaint`.
+- **A = sage `#A1C6A1`** (`mix`), **B = terracotta `#EE8468`** (`ref`, also `accent`), **`ochre #EAC364`**
+  for MATCH badges, cues and solo. `good`/`warn`/`bad` for status. Extra curves: `extraCurveColours`.
+- Logo: `drawLeafMark()` (three leaves: coral, sage, ochre), "L.U.P.P." spaced, "LITTLE RED CABIN" under it.
+  The slogan "Level, Unity & Precision" lives in the help overlay.
+- Flat: **no gradients, no glow, no shadows**, hairlines, `theme::radius` = 3 px.
+- Buttons are uppercase keys (`drawKey`, `keyFont`): ivory with an ink outline when off, solid ink when on.
+  Related keys are joined with `layoutSegmented()`. Text-only buttons set the `flat` property.
+  Tabs are spaced caps with a coral underline. A/B is one joined bar: the active side filled in its colour.
 - Fonts: `font()` Inter, `medium()`, `spaced()` letter-spaced caps for labels, `mono()` JetBrains Mono for
   **all numbers**.
 - Text on the body uses `ink`/`inkDim`. Text on screens uses `text`/`textDim`. Don't mix them up.

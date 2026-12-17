@@ -2,15 +2,15 @@
 
 ![L.U.P.P](docs/images/hero.png)
 
-Ett referens- och A/B-plugin för mix och mastring. Lägg det sist på master-bussen, dra in referenslåtar och växla mellan din mix (A) och referensen (B) med matchad loudness. Det är en lupp för din mix.
+Från **Little Red Cabin**. Ett referens- och A/B-plugin för mix och mastring. Lägg det sist på master-bussen, dra in referenslåtar och växla mellan din mix (A) och referensen (B) med matchad loudness. Det är en lupp för din mix.
 
-Looken är skandinavisk hi-fi: en ljus aluminiumkropp med svarta skärmar, platta ytor och en enda signalfärg. **Mintgrön = A (mix)**, **signalorange = B (referens)**. Typsnitten (Inter och JetBrains Mono, båda SIL OFL) är inbäddade i pluginet, så det ser likadant ut på alla datorer.
+Looken är varm och platt: en elfenbensvit kropp med mörkbruna skärmar, hårfina linjer och versala tangenter. **Salviagrön = A (mix)**, **terrakotta = B (referens)**, med ockra för matchning och markeringar. Logotypen är tre blad i samma färger. Typsnitten (Inter och JetBrains Mono, båda SIL OFL) är inbäddade i pluginet, så det ser likadant ut på alla datorer.
 
 ## Sidor
 
 ![Alla sidor](docs/images/overview.png)
 
-Analysytan har sju flikar. Bandisoleringen (dra i en frekvensgraf) fungerar på alla frekvenssidor, och A är alltid mintgrön och B orange.
+Analysytan har sju flikar. Bandisoleringen (dra i en frekvensgraf) fungerar på alla frekvenssidor, och A är alltid salviagrön och B terrakotta.
 
 | Flik | Vad den visar |
 |---|---|
@@ -62,7 +62,7 @@ Spotifys regler kommer från Spotify själva: −14 LUFS, höjning bara upp till
 
 ### Spektrumanalysator (i Pro-Q-stil)
 - [x] Logaritmisk frekvensaxel 20 Hz–20 kHz, fyllda kurvor, tilt (0/3/4,5/6 dB/okt) och utjämning (1/12, 1/6 eller 1/3 oktav)
-- [x] **Överlagrat:** A och B i samma graf. Ytan mellan dem färgas orange där referensen har mer energi och mintgrön där mixen har mer
+- [x] **Överlagrat:** A och B i samma graf. Ytan mellan dem färgas terrakotta där referensen har mer energi och salviagrön där mixen har mer
 - [x] **Separat:** A överst, referenserna under
 - [x] **Snitt:** långtidsspektrum för hela referensfilen (räknas ut i bakgrunden när filen läggs in) och för mixen sedan senaste reset
 - [x] **Live:** det som spelas just nu, med valbar hastighet
@@ -167,7 +167,7 @@ Source/
   ui/Overlays.*         blindtest och snabbguide
   dsp/CompareModel.h    bandvis jämförelse, matchningspoäng och förslag (testbar utan GUI)
   ui/AnalyserPanel.*    spektrumvyn
-  ui/Theme.h            hi-fi-looken: färger, inbäddade typsnitt, tangenter, LookAndFeel
+  ui/Theme.h            looken: färger, inbäddade typsnitt, tangenter, bladlogotypen, LookAndFeel
 Resources/fonts/        Inter + JetBrains Mono med licenser (SIL OFL)
 Scripts/                REAPER-script
 Tests/                  testprogram
