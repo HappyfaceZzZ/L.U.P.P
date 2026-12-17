@@ -709,6 +709,30 @@ static void testHistories()
     expectTrue ("offline: waveform overview", e.overview != nullptr && e.overview->maximum.size() >= 590);
 }
 
+static void testViewSettingsAndText()
+{
+    std::printf ("\n--- view settings and text ---\n");
+    // the spectrum difference view and dB range are kept with the project
+    juce::ValueTree state ("state");
+    ViewSettings v;
+    v.difference = true;
+    v.dbRange = 2;
+    v.save (state);
+    const auto back = ViewSettings::load (state);
+    expectTrue ("difference view survives a save", back.difference);
+    expect ("dB range survives a save", back.dbRange, 2, 0);
+    expect ("24 dB range", back.rangeDb(), 24.0, 0.001);
+    expect ("difference range for 24 dB", back.differenceRangeDb(), 5.0, 0.001);
+    state.setProperty ("viewDbRange", 9, nullptr);
+    expect ("dB range is clamped", ViewSettings::load (state).dbRange, 2, 0);
+    expectTrue ("old projects open in the spectrum view", ! ViewSettings::load (juce::ValueTree ("state")).difference);
+
+    // Swedish names are upper-cased in captions (a ring, a/o umlaut)
+    const juce::String swedish (juce::CharPointer_UTF8 ("en f\xc3\xb6rsta l\xc3\xa5t \xc3\xa4r h\xc3\xa4r"));
+    const juce::String wanted (juce::CharPointer_UTF8 ("EN F\xc3\x96RSTA L\xc3\x85T \xc3\x84R H\xc3\x84R"));
+    expectTrue ("upper-case handles Swedish letters", theme::upper (swedish) == wanted);
+}
+
 static void testCompareModel()
 {
     std::printf ("\n--- compare model ---\n");
@@ -767,6 +791,28 @@ static void testCompareModel()
     bool flagged = false;
     for (auto& sg : makeSuggestions (pc)) flagged = flagged || sg.text.find ("Sub is out of phase") != std::string::npos;
     expectTrue ("out-of-phase sub is flagged", flagged);
+    expect ("out-of-phase sub: share of the band", pc.bands[0].outOfPhaseShare, 1.0, 0.001);
+
+    // only a narrow spot (about 1/6 octave around 300 Hz) is out of phase: say where, not "the whole band"
+    auto spot = flat;
+    for (int i = 0; i < kSpectrumGridSize; ++i)
+    {
+        const float f = SpectrumCore::gridFrequency (i);
+        if (f >= 285.0f && f < 315.0f) spot.corr[(size_t) i] = f < 300.0f ? -0.2f : -0.33f;
+    }
+    auto sc = compareProfiles (spot, 0.0f, flat, 0.0f);
+    expect ("phase spot: lowest correlation", sc.bands[2].mixCorrelation, -0.33, 0.001);
+    expect ("phase spot: frequency", sc.bands[2].mixCorrelationHz, 307.0, 10.0);
+    expectBelow ("phase spot: small share of the band", sc.bands[2].outOfPhaseShare, 0.2);
+    bool spotText = false, wholeText = false;
+    for (auto& sg : makeSuggestions (sc))
+    {
+        spotText = spotText || sg.text.find ("Out-of-phase spot at 300 Hz in the Low mids") != std::string::npos
+                            || sg.text.find ("Out-of-phase spot at 310 Hz in the Low mids") != std::string::npos;
+        wholeText = wholeText || sg.text.find ("Low mids is out of phase") != std::string::npos;
+    }
+    expectTrue ("phase spot: named with its frequency", spotText);
+    expectTrue ("phase spot: not called a whole-band problem", ! wholeText);
 
     // corridor average
     auto avg = averageProfiles ({ { &flat, 0.0f }, { &louder, -6.0f } });
@@ -874,6 +920,7 @@ int main()
     testLoopAndCues();
     testHistories();
     testCompareModel();
+    testViewSettingsAndText();
     testBlindTest();
     testRelinkAndSnapshots();
     testThreadStress();

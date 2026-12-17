@@ -32,7 +32,9 @@ struct BandComparison
     float toneDb = 0.0f;        // target minus mix (positive: the mix needs more here)
     float widthDiff = 0.0f;     // target minus mix side-energy share (positive: the mix is narrower)
     float dynamicsDb = 0.0f;    // target minus mix level variation (positive: the mix is more compressed)
-    float mixCorrelation = 1.0f;
+    float mixCorrelation = 1.0f;     // lowest phase correlation in the band (audible part only)
+    float mixCorrelationHz = 0.0f;   // where that lowest value is
+    float outOfPhaseShare = 0.0f;    // share of the band's energy with negative correlation, 0..1
     bool hasDynamics = false;
 };
 
@@ -99,7 +101,8 @@ inline Comparison compareProfiles (const Profile& mix, float mixOffsetDb, const 
     {
         const auto& band = kCompareBands[b];
         double pm = 0.0, pt = 0.0, wm = 0.0, wt = 0.0, wmW = 0.0, wtW = 0.0;
-        float dm = 0.0f, dt = 0.0f, corrMin = 1.0f;
+        float dm = 0.0f, dt = 0.0f, corrMin = 1.0f, corrMinHz = 0.0f;
+        double negW = 0.0, audW = 0.0;
         int n = 0;
         for (int i = 0; i < kSpectrumGridSize; ++i)
         {
@@ -112,7 +115,11 @@ inline Comparison compareProfiles (const Profile& mix, float mixOffsetDb, const 
             dm += mix.dynDb[(size_t) i];
             dt += target.dynDb[(size_t) i];
             if (mix.powerDb[(size_t) i] > mixMax - 45.0f)
-                corrMin = std::min (corrMin, mix.corr[(size_t) i]);
+            {
+                if (mix.corr[(size_t) i] < corrMin) { corrMin = mix.corr[(size_t) i]; corrMinHz = SpectrumCore::gridFrequency (i); }
+                audW += em;
+                if (mix.corr[(size_t) i] < 0.0f) negW += em;
+            }
             ++n;
         }
         if (n == 0 || pm <= 0.0 || pt <= 0.0) continue;
@@ -123,6 +130,8 @@ inline Comparison compareProfiles (const Profile& mix, float mixOffsetDb, const 
         r.hasDynamics = mix.hasDynamics && target.hasDynamics;
         r.dynamicsDb = r.hasDynamics ? (dt - dm) / (float) n : 0.0f;
         r.mixCorrelation = corrMin;
+        r.mixCorrelationHz = corrMinHz;
+        r.outOfPhaseShare = audW > 0.0 ? (float) (negW / audW) : 0.0f;
 
         // 1 dB tone, 10 % width or 1 dB dynamics difference costs about 2 points
         penalty += band.weight * 2.0f * (std::abs (r.toneDb) + std::abs (r.widthDiff) * 10.0f + std::abs (r.dynamicsDb));
@@ -168,8 +177,18 @@ inline std::vector<Suggestion> makeSuggestions (const Comparison& c, size_t maxC
         }
         if (r.mixCorrelation < 0.0f)
         {
-            std::snprintf (buf, sizeof buf, "%s is out of phase in your mix (correlation %.2f), it will cancel in mono", band.name, r.mixCorrelation);
-            out.push_back ({ buf, 5.0f + band.weight, b });
+            const float hz = r.mixCorrelationHz;
+            char at[24];
+            if (hz >= 1000.0f) std::snprintf (at, sizeof at, "%.1f kHz", hz / 1000.0f);
+            else               std::snprintf (at, sizeof at, "%d Hz", (int) (std::round (hz / 10.0f) * 10.0f));
+            // Most of the band out of phase, or only a narrow spot in it (the Compare page shows the lowest value)
+            if (r.outOfPhaseShare >= 0.5f)
+                std::snprintf (buf, sizeof buf, "%s is out of phase in your mix (correlation %.2f at %s), it will cancel in mono",
+                               band.name, r.mixCorrelation, at);
+            else
+                std::snprintf (buf, sizeof buf, "Out-of-phase spot at %s in the %s (%.2f), it thins out in mono",
+                               at, band.name, r.mixCorrelation);
+            out.push_back ({ buf, (r.outOfPhaseShare >= 0.5f ? 5.0f : 2.0f) + band.weight, b });
         }
     }
     std::sort (out.begin(), out.end(), [] (const Suggestion& a, const Suggestion& b) { return a.severity > b.severity; });
