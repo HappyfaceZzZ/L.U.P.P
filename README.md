@@ -14,7 +14,7 @@ Analysytan har sju flikar. Bandisoleringen (dra i en frekvensgraf) fungerar på 
 
 | Flik | Vad den visar |
 |---|---|
-| **Compare** | Jämför mixen med referensen (eller korridoren) i sju band: ton, bredd, dynamik och fas. Ger en matchningspoäng och konkreta förslag i klartext, till exempel "Add about 2.1 dB in the High mids (1.5k-5k Hz)" |
+| **Compare** | Jämför mixen med referensen (eller korridoren) i sju band: ton, bredd, dynamik och fas (med frekvensen för en smal fasdipp, så att den inte låter som att hela bandet är ur fas). Ger en matchningspoäng och konkreta förslag i klartext, till exempel "Add about 2.1 dB in the High mids (1.5k-5k Hz)" |
 | **Playback** | Vågform för referensen med mixens toppar ovanpå, fyra cue-punkter, loopregion, zoom och short-term-loudness för A och B under vågformen |
 | **Spectrum** | Spektrumet i Pro-Q-stil: överlagrat eller separat, snitt eller live, korridor, B vs A |
 | **Correlation** | Faskorrelation per band för A och B (rött där mixen är ur fas), korrelation för hela signalen, förlust vid mononedmixning och svagaste bandet |
@@ -64,6 +64,8 @@ Spotifys regler kommer från Spotify själva: −14 LUFS, höjning bara upp till
 - [x] Logaritmisk frekvensaxel 20 Hz–20 kHz, fyllda kurvor, tilt (0/3/4,5/6 dB/okt) och utjämning (1/12, 1/6 eller 1/3 oktav)
 - [x] **Överlagrat:** A och B i samma graf. Ytan mellan dem färgas terrakotta där referensen har mer energi och salviagrön där mixen har mer
 - [x] **Separat:** A överst, referenserna under
+- [x] **Skillnad:** en enda kurva, referensen minus mixen, på ±12, ±8 eller ±5 dB. Över nollinjen har referensen mer (lägg till i mixen), under har mixen mer (ta bort). Breda skillnader på 2–3 dB syns tydligt här, fast de ser små ut bland hela spektrumet
+- [x] **Omfång:** vanliga spektrumvyn kan visa 60, 36 eller 24 dB. De zoomade lägena följer den starkaste kurvan
 - [x] **Snitt:** långtidsspektrum för hela referensfilen (räknas ut i bakgrunden när filen läggs in) och för mixen sedan senaste reset
 - [x] **Live:** det som spelas just nu, med valbar hastighet
 - [x] Upp till 4 referenser som egna kurvor (den valda plus tre till, som slås på med pricken i listan)
@@ -131,7 +133,7 @@ build\LuppHostTest_artefacts\Release\LuppHostTest.exe "build\LUPP_artefacts\Rele
 ```
 
 - `LoudnessTest` kör EBU Tech 3341/3342-fallen (integrated med gating, LRA) i 44,1, 48 och 96 kHz.
-- `RobustnessTest` testar också jämförelsemodellen (identiska och kända skillnader, nivåkompensation, förslagen, fasflaggning, korridor), blindtestet (att ljudet verkligen följer den dolda växlingen, att svaren räknas rätt och att inställningarna återställs), relink, snapshots i projektet och att fönsterstorleken sparas.
+- `RobustnessTest` testar också jämförelsemodellen (identiska och kända skillnader, nivåkompensation, förslagen, fasflaggning och smala fasdippar, korridor), att skillnadsvyn och dB-omfånget sparas, versaler med å/ä/ö, blindtestet (att ljudet verkligen följer den dolda växlingen, att svaren räknas rätt och att inställningarna återställs), relink, snapshots i projektet och att fönsterstorleken sparas.
 - `RobustnessTest` testar också true peak (inter-sample-toppar vid 44,1–192 kHz), stereoanalysen (identisk, inverterad, okorrelerad och enkanalig signal), banddynamik, Spotifys normaliseringsregler (deras eget exempel), loopläget (sampel-exakt och klickfritt), cue-punkter, negativ startpunkt och tidslinjehistorik/PSR, både live och offline.
 - `RobustnessTest` testar exakt synk (sampel för sampel mot referensfilen), att alla övergångar är klickfria (hopp, play/stopp, referensbyte, A/B, bandet), bandfiltrens dämpning, referenslistans gränsfall (fler än 16 filer, dubbletter, mono, trasiga och saknade filer, tysta filer), byte av samplerate, alla matchningslägen, udda värdar (för stora block, block på 1 sampel, ingen transport, skräp-state) och ett stresstest med flera trådar.
 - `LuppHostTest` laddar den färdiga `.vst3`-filen på samma sätt som en DAW och kontrollerar 5 samplerates × 6 blockstorlekar, slumpade blockstorlekar, 2000 slumpade parameterändringar under uppspelning, parametrarnas text, att state sparas och läses in igen, att offline-rendering är bit-exakt, prepare/release-cykler och 8 instanser samtidigt.
